@@ -1,4 +1,3 @@
-/// MRE Client entry point.
-fn main() {
-    println!("MRE client bootstrap");
+fn main() -> anyhow::Result<()> {
+    client::run()
 }

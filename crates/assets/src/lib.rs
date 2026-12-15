@@ -1,4 +1,1 @@
-/// Returns the crate name.
-pub fn crate_name() -> &'static str {
-    "assets"
-}
+//! Asset loading and metadata live here.

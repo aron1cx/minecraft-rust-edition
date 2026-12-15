@@ -1,4 +1,1 @@
-/// Returns the voxel crate name.
-pub fn crate_name() -> &'static str {
-    "voxel"
-}
+//! Voxel data structures and meshing contracts live here.

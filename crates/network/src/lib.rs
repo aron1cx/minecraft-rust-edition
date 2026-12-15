@@ -1,4 +1,1 @@
-/// Returns the network crate name.
-pub fn crate_name() -> &'static str {
-    "network"
-}
+//! Network transport/protocol contracts live here.

@@ -1,28 +1,23 @@
 # Architecture
 
 ## Product boundary
-MRE is the native Rust engine product. The launcher and universal mod loader are
-separate products and are out of scope for the initial engine bootstrap.
+MRE is the native Rust engine product. Launcher/mod loader are separate products and out of scope.
 
 ## Runtime model
-The engine should share deterministic simulation/data crates between client and
-server. The client owns windowing, input, audio and rendering. The server is headless
-and authoritative. Rendering must never be required to load or simulate a world.
+- Shared deterministic simulation/data crates (`core`, `world`, `voxel`) used by both client and server.
+- `client` owns windowing, input, and rendering. It composes `renderer` + platform/window via `winit`.
+- `server` is headless and authoritative. Rendering is never required to load/simulate a world.
+- `renderer` depends on `wgpu`/`winit` types only at its boundary (surface from a window); no GPU types leak into world/network/core storage.
 
 ## Dependency direction
-Executables depend on engine crates. Core/data crates must not depend on executables.
-Avoid cycles. GPU types must not leak into world storage or network schemas.
+Executables depend on engine crates. Core/data crates must not depend on executables or GPU/windowing.
+No circular crate dependencies.
+
+## Rendering (Phase 0)
+- `renderer::Renderer` owns the wgpu `Surface/Device/Queue/RenderPipeline`.
+- The client drives the event loop (`winit 0.30` `ApplicationHandler`) and calls `resize`/`render`.
+- A WGSL shader draws a single colored triangle (no vertex buffer) as the Phase 0 smoke frame.
 
 ## Compatibility strategy
-Compatibility is an adapter boundary, not a promise that internal engine systems
-match Java Edition. Define independent layers for:
-- world/import-export formats;
-- network protocol translation;
-- resource and asset conversion;
-- behavior/API compatibility (future research only).
-
-Each layer needs fixtures and explicit supported-version declarations.
-
-## Initial milestone
-A window opens, wgpu initializes, a frame is presented, and a headless server
-starts independently. A later milestone renders a single chunk.
+Compatibility is an adapter boundary, not a promise of internal parity with Java Edition.
+Independent layers (future): world/import-export formats; network protocol translation; resource/asset conversion; behavior/API compatibility. Each needs fixtures and explicit supported-version declarations.
