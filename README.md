@@ -1,6 +1,6 @@
-# Minecraft Rust Edition (MRE)
+# Minecraft Rust Edition
 
-Standalone Rust voxel engine. This repository is the engine only (no launcher/mod-loader scope).
+Standalone Rust voxel engine. This repository is the engine only (no launcher/mod-loader scope). Reference version: Minecraft Java Edition 1.21.1.
 
 ## Workspace crates
 - `core` — shared primitives (IDs, tick, errors), no window/GPU deps.
@@ -20,7 +20,7 @@ Standalone Rust voxel engine. This repository is the engine only (no launcher/mo
 ## Build and run
 ```powershell
 cargo build --workspace
-cargo run             # opens the Univee window and renders a triangle
+cargo run             # opens the game window and renders a triangle
 cargo run -p server   # headless bootstrap
 ```
 

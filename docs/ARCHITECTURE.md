@@ -1,7 +1,7 @@
 # Architecture
 
 ## Product boundary
-MRE is the native Rust engine product. Launcher/mod loader are separate products and out of scope.
+Minecraft Rust Edition is the native Rust engine product. Launcher/mod loader are separate products and out of scope.
 
 ## Runtime model
 - Shared deterministic simulation/data crates (`core`, `world`, `voxel`) used by both client and server.
