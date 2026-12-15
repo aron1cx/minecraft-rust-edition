@@ -79,9 +79,9 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 **Objective:** Replace the triangle smoke frame with a real 3D rendering substrate.
 
-- [ ] Perspective camera and view/projection matrices (right-handed, Minecraft-like FOV).
+- [x] Perspective camera and view/projection matrices (right-handed, Minecraft-like FOV).
 - [ ] Vertex/index buffers, uniform buffers and bind groups.
-- [ ] Depth buffer, backface culling and correct surface reconfiguration.
+- [x] Depth buffer, backface culling and correct surface reconfiguration.
 - [ ] A drawable test cube driven by CPU-side mesh data from `voxel`.
 - [ ] Frame CPU/GPU timing counters behind a debug flag.
 

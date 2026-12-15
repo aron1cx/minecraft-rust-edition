@@ -3,6 +3,8 @@ use std::sync::Arc;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
+pub mod camera;
+
 /// GPU renderer for the client window.
 pub struct Renderer {
     surface: wgpu::Surface<'static>,
@@ -10,6 +12,10 @@ pub struct Renderer {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
+    depth_view: wgpu::TextureView,
+    camera_buffer: wgpu::Buffer,
+    camera_bind_group: wgpu::BindGroup,
+    camera: camera::Camera,
     size: PhysicalSize<u32>,
 }
 
@@ -67,17 +73,49 @@ impl Renderer {
         };
         surface.configure(&device, &config);
 
+        let camera = camera::Camera::new(config.width as f32 / config.height as f32);
+        let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("camera-uniform"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let camera_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("camera-bgl"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("camera-bg"),
+            layout: &camera_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buffer.as_entire_binding(),
+            }],
+        });
+
+        let depth_view = create_depth_view(&device, &config);
+
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("triangle-shader"),
+            label: Some("cube-shader"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("triangle-pipeline-layout"),
-            bind_group_layouts: &[],
+            label: Some("cube-pipeline-layout"),
+            bind_group_layouts: &[&camera_bind_group_layout],
             push_constant_ranges: &[],
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("triangle-pipeline"),
+            label: Some("cube-pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -95,21 +133,36 @@ impl Renderer {
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..wgpu::PrimitiveState::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: None,
         });
 
-        Ok(Self {
+        let renderer = Self {
             surface,
             device,
             queue,
             config,
             pipeline,
+            depth_view,
+            camera_buffer,
+            camera_bind_group,
+            camera,
             size,
-        })
+        };
+        renderer.write_camera();
+        Ok(renderer)
     }
 
     pub fn resize(&mut self, new_size: PhysicalSize<u32>) {
@@ -120,6 +173,15 @@ impl Renderer {
         self.config.width = new_size.width;
         self.config.height = new_size.height;
         self.surface.configure(&self.device, &self.config);
+        self.depth_view = create_depth_view(&self.device, &self.config);
+        self.camera.aspect = new_size.width as f32 / new_size.height as f32;
+        self.write_camera();
+    }
+
+    fn write_camera(&self) {
+        let vp = self.camera.view_projection_matrix();
+        let bytes = bytemuck_matrix(&vp);
+        self.queue.write_buffer(&self.camera_buffer, 0, &bytes);
     }
 
     pub fn render(&mut self) -> Result<()> {
@@ -131,6 +193,7 @@ impl Renderer {
             Ok(frame) => frame,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                 self.surface.configure(&self.device, &self.config);
+                self.depth_view = create_depth_view(&self.device, &self.config);
                 return Ok(());
             }
             Err(wgpu::SurfaceError::Timeout) => return Ok(()),
@@ -152,7 +215,7 @@ impl Renderer {
             });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("triangle-pass"),
+                label: Some("cube-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
@@ -167,12 +230,20 @@ impl Renderer {
                     },
                     depth_slice: None,
                 })],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.pipeline);
-            pass.draw(0..3, 0..1);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.draw(0..36, 0..1);
         }
 
         self.queue.submit(Some(encoder.finish()));
@@ -181,7 +252,48 @@ impl Renderer {
     }
 }
 
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+fn create_depth_view(
+    device: &wgpu::Device,
+    config: &wgpu::SurfaceConfiguration,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("depth-texture"),
+        size: wgpu::Extent3d {
+            width: config.width.max(1),
+            height: config.height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: DEPTH_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn bytemuck_matrix(m: &[[f32; 4]; 4]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    let mut i = 0;
+    for col in m {
+        for v in col {
+            let bytes = v.to_ne_bytes();
+            out[i..i + 4].copy_from_slice(&bytes);
+            i += 4;
+        }
+    }
+    out
+}
+
 const SHADER: &str = r#"
+struct Camera {
+    vp: mat4x4<f32>,
+};
+@group(0) @binding(0) var<uniform> camera: Camera;
+
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) color: vec3<f32>,
@@ -189,20 +301,40 @@ struct VsOut {
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> VsOut {
-    var positions = array<vec2<f32>, 3>(
-        vec2<f32>(0.0, 0.7),
-        vec2<f32>(-0.7, -0.6),
-        vec2<f32>(0.7, -0.6),
+    // 36 vertices (6 faces * 2 triangles). Positions form a unit cube centered at origin.
+    var positions = array<vec3<f32>, 36>(
+        // front (+Z)
+        vec3<f32>(-0.5, -0.5,  0.5), vec3<f32>( 0.5, -0.5,  0.5), vec3<f32>( 0.5,  0.5,  0.5),
+        vec3<f32>(-0.5, -0.5,  0.5), vec3<f32>( 0.5,  0.5,  0.5), vec3<f32>(-0.5,  0.5,  0.5),
+        // back (-Z)
+        vec3<f32>( 0.5, -0.5, -0.5), vec3<f32>(-0.5, -0.5, -0.5), vec3<f32>(-0.5,  0.5, -0.5),
+        vec3<f32>( 0.5, -0.5, -0.5), vec3<f32>(-0.5,  0.5, -0.5), vec3<f32>( 0.5,  0.5, -0.5),
+        // right (+X)
+        vec3<f32>( 0.5, -0.5,  0.5), vec3<f32>( 0.5, -0.5, -0.5), vec3<f32>( 0.5,  0.5, -0.5),
+        vec3<f32>( 0.5, -0.5,  0.5), vec3<f32>( 0.5,  0.5, -0.5), vec3<f32>( 0.5,  0.5,  0.5),
+        // left (-X)
+        vec3<f32>(-0.5, -0.5, -0.5), vec3<f32>(-0.5, -0.5,  0.5), vec3<f32>(-0.5,  0.5,  0.5),
+        vec3<f32>(-0.5, -0.5, -0.5), vec3<f32>(-0.5,  0.5,  0.5), vec3<f32>(-0.5,  0.5, -0.5),
+        // top (+Y)
+        vec3<f32>(-0.5,  0.5,  0.5), vec3<f32>( 0.5,  0.5,  0.5), vec3<f32>( 0.5,  0.5, -0.5),
+        vec3<f32>(-0.5,  0.5,  0.5), vec3<f32>( 0.5,  0.5, -0.5), vec3<f32>(-0.5,  0.5, -0.5),
+        // bottom (-Y)
+        vec3<f32>(-0.5, -0.5, -0.5), vec3<f32>( 0.5, -0.5, -0.5), vec3<f32>( 0.5, -0.5,  0.5),
+        vec3<f32>(-0.5, -0.5, -0.5), vec3<f32>( 0.5, -0.5,  0.5), vec3<f32>(-0.5, -0.5,  0.5),
     );
-    var colors = array<vec3<f32>, 3>(
-        vec3<f32>(1.0, 0.35, 0.25),
-        vec3<f32>(0.2, 0.9, 0.45),
-        vec3<f32>(0.25, 0.55, 1.0),
+    var colors = array<vec3<f32>, 6>(
+        vec3<f32>(0.90, 0.35, 0.30), // front
+        vec3<f32>(0.30, 0.85, 0.45), // back
+        vec3<f32>(0.30, 0.55, 0.95), // right
+        vec3<f32>(0.95, 0.80, 0.25), // left
+        vec3<f32>(0.85, 0.55, 0.95), // top
+        vec3<f32>(0.35, 0.85, 0.85), // bottom
     );
 
     var out: VsOut;
-    out.pos = vec4<f32>(positions[index], 0.0, 1.0);
-    out.color = colors[index];
+    let face = index / 6u;
+    out.pos = camera.vp * vec4<f32>(positions[index], 1.0);
+    out.color = colors[face];
     return out;
 }
 
