@@ -36,7 +36,7 @@ impl ApplicationHandler for App {
         }
 
         let attrs = WindowAttributes::default()
-            .with_title("Univee")
+            .with_title("Minecraft Rust Edition")
             .with_inner_size(PhysicalSize::new(1280_u32, 720_u32));
         let window = match event_loop.create_window(attrs) {
             Ok(window) => Arc::new(window),
@@ -116,7 +116,7 @@ impl ApplicationHandler for App {
 
 pub fn run() -> Result<()> {
     init_tracing();
-    info!("starting Univee client");
+    info!("starting Minecraft Rust Edition client");
 
     let event_loop = EventLoop::new().context("failed to create event loop")?;
     let mut app = App::new();
