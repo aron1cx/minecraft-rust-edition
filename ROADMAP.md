@@ -59,7 +59,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 **Objective:** Establish the deterministic simulation foundation shared by client and server, and pin the 1.21.1 reference.
 
 - [x] Audit Phase 0 and pin Minecraft Java Edition 1.21.1 as the reference version in roadmap and ADRs.
-- [ ] Implement a deterministic fixed-step 20-TPS simulation clock in `core` with unit tests (20 ticks/second, accumulator, overflow and invalid-input errors).
+- [x] Implement a deterministic fixed-step 20-TPS simulation clock in `core` with unit tests (20 ticks/second, accumulator, bounded catch-up, overflow and invalid-input errors).
 - [ ] Drive the headless `server` from the core clock with a bounded tick loop.
 - [ ] Drive the `client` frame loop from the core clock, separating simulation ticks from redraws.
 - [ ] Rename user-facing product strings from "Univee" to "Minecraft Rust Edition".
@@ -69,7 +69,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 **Dependencies:** Phase 0.
 
-**Acceptance criteria:** A fixed 1.0 s of elapsed time produces exactly 20 deterministic ticks; server ticks headlessly; client ticks independently of frame rate.
+**Acceptance criteria:** A fixed 1.0 s of elapsed time delivered in frame-sized increments produces exactly 20 deterministic ticks; a single oversized delta is bounded to `MAX_TICKS_PER_ADVANCE` ticks; server ticks headlessly; client ticks independently of frame rate.
 
 **Testing requirements:** Unit tests for accumulator boundaries, invalid/NaN/negative elapsed input and tick overflow; workspace checks green after each task.
 
