@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+tracing.workspace = true
 voxel = { path = "../voxel" }
 wgpu.workspace = true
 winit.workspace = true

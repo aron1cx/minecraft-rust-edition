@@ -1439,6 +1439,7 @@ name = "renderer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "tracing",
  "voxel",
  "wgpu",
  "winit",

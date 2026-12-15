@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+﻿use anyhow::{Context, Result};
 use core::{EngineError, FixedStepLoop, Tick};
 use std::sync::Arc;
 use std::time::Instant;
@@ -47,9 +47,10 @@ impl ApplicationHandler for App {
             }
         };
 
-        match pollster::block_on(Renderer::new(window.clone())) {
+        let timing_enabled = std::env::var_os("MRE_FRAME_TIMING").is_some();
+        match pollster::block_on(Renderer::new_with_timing(window.clone(), timing_enabled)) {
             Ok(renderer) => {
-                info!("renderer initialized");
+                info!(timing_enabled, "renderer initialized");
                 self.last_frame = Some(Instant::now());
                 window.request_redraw();
                 self.renderer = Some(renderer);

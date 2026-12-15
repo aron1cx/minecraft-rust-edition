@@ -1,10 +1,14 @@
 use anyhow::{Context, Result};
 use std::sync::Arc;
+use std::time::Instant;
 use voxel::Mesh;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
 pub mod camera;
+pub mod timing;
+
+pub use timing::FrameTimingCounters;
 
 /// GPU renderer for the client window.
 pub struct Renderer {
@@ -20,11 +24,24 @@ pub struct Renderer {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     index_count: u32,
+    timing: FrameTimingCounters,
+    gpu_timing: Option<GpuTiming>,
     size: PhysicalSize<u32>,
+}
+
+struct GpuTiming {
+    query_set: wgpu::QuerySet,
+    resolve_buffer: wgpu::Buffer,
+    readback_buffer: wgpu::Buffer,
+    timestamp_period_ns: f32,
 }
 
 impl Renderer {
     pub async fn new(window: Arc<Window>) -> Result<Self> {
+        Self::new_with_timing(window, false).await
+    }
+
+    pub async fn new_with_timing(window: Arc<Window>, timing_enabled: bool) -> Result<Self> {
         let size = window.inner_size();
         let instance = wgpu::Instance::default();
         let surface = instance
@@ -40,10 +57,18 @@ impl Renderer {
             .await
             .context("no suitable GPU adapter found")?;
 
+        let adapter_features = adapter.features();
+        let want_gpu_timing =
+            timing_enabled && adapter_features.contains(wgpu::Features::TIMESTAMP_QUERY);
+        let mut required_features = wgpu::Features::empty();
+        if want_gpu_timing {
+            required_features |= wgpu::Features::TIMESTAMP_QUERY;
+        }
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("mre-device"),
-                required_features: wgpu::Features::empty(),
+                required_features,
                 required_limits: wgpu::Limits::default(),
                 memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
@@ -157,6 +182,31 @@ impl Renderer {
             cache: None,
         });
 
+        let gpu_timing = if want_gpu_timing {
+            Some(GpuTiming {
+                query_set: device.create_query_set(&wgpu::QuerySetDescriptor {
+                    label: Some("frame-timestamps"),
+                    ty: wgpu::QueryType::Timestamp,
+                    count: 2,
+                }),
+                resolve_buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("timestamp-resolve"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                }),
+                readback_buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("timestamp-readback"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                }),
+                timestamp_period_ns: queue.get_timestamp_period(),
+            })
+        } else {
+            None
+        };
+
         let renderer = Self {
             surface,
             device,
@@ -170,9 +220,16 @@ impl Renderer {
             vertex_buffer,
             index_buffer,
             index_count,
+            timing: FrameTimingCounters::new(timing_enabled, 120),
+            gpu_timing,
             size,
         };
         renderer.write_camera();
+        if timing_enabled && renderer.gpu_timing.is_none() {
+            tracing::info!("frame timing enabled (CPU only; GPU timestamp query unsupported)");
+        } else if timing_enabled {
+            tracing::info!("frame timing enabled (CPU + GPU timestamps)");
+        }
         Ok(renderer)
     }
 
@@ -199,6 +256,7 @@ impl Renderer {
         if self.size.width == 0 || self.size.height == 0 {
             return Ok(());
         }
+        let cpu_start = Instant::now();
 
         let frame = match self.surface.get_current_texture() {
             Ok(frame) => frame,
@@ -224,6 +282,9 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render-encoder"),
             });
+        if let Some(gt) = &self.gpu_timing {
+            encoder.write_timestamp(&gt.query_set, 0);
+        }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("cube-pass"),
@@ -258,10 +319,52 @@ impl Renderer {
             pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.index_count, 0, 0..1);
         }
+        if let Some(gt) = &self.gpu_timing {
+            encoder.write_timestamp(&gt.query_set, 1);
+            encoder.resolve_query_set(&gt.query_set, 0..2, &gt.resolve_buffer, 0);
+            encoder.copy_buffer_to_buffer(&gt.resolve_buffer, 0, &gt.readback_buffer, 0, 16);
+        }
 
         self.queue.submit(Some(encoder.finish()));
         frame.present();
+
+        let cpu_ms = cpu_start.elapsed().as_secs_f64() * 1000.0;
+        self.timing.record_cpu_ms(cpu_ms);
+        self.read_gpu_timing();
+        if self.timing.should_log() {
+            tracing::info!("frame_timing {}", self.timing);
+        }
         Ok(())
+    }
+
+    fn read_gpu_timing(&mut self) {
+        let Some(gt) = &self.gpu_timing else {
+            return;
+        };
+        let slice = gt.readback_buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+        if rx.recv().ok().and_then(Result::ok).is_some() {
+            let data = slice.get_mapped_range();
+            let mut buf = [0u8; 16];
+            buf.copy_from_slice(&data[..16]);
+            drop(data);
+            gt.readback_buffer.unmap();
+            let start = u64::from_le_bytes(buf[0..8].try_into().unwrap());
+            let end = u64::from_le_bytes(buf[8..16].try_into().unwrap());
+            if end > start {
+                let gpu_ms = (end - start) as f64 * (gt.timestamp_period_ns as f64) / 1_000_000.0;
+                self.timing.record_gpu_ms(gpu_ms);
+            }
+        } else {
+            // Mapping failed; leave counters as CPU-only for this frame.
+        }
     }
 }
 
