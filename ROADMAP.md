@@ -61,7 +61,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 - [x] Audit Phase 0 and pin Minecraft Java Edition 1.21.1 as the reference version in roadmap and ADRs.
 - [x] Implement a deterministic fixed-step 20-TPS simulation clock in `core` with unit tests (20 ticks/second, accumulator, bounded catch-up, overflow and invalid-input errors).
 - [x] Drive the headless `server` from the core clock with a bounded tick loop and tick-rate smoke check.
-- [ ] Drive the `client` frame loop from the core clock, separating simulation ticks from redraws.
+- [x] Drive the `client` frame loop from the core clock, separating simulation ticks from redraws.
 - [ ] Rename user-facing product strings from "Univee" to "Minecraft Rust Edition".
 - [ ] Define minimal `BlockId` and chunk-coordinate/storage contracts in `voxel` and `world` with deterministic tests.
 

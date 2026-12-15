@@ -76,7 +76,9 @@ impl FixedStepLoop {
         self.accumulator += bounded;
 
         let mut ticks = Vec::with_capacity(MAX_TICKS_PER_ADVANCE as usize);
-        while self.accumulator >= TICK_DT_SECONDS && (ticks.len() as u64) < MAX_TICKS_PER_ADVANCE {
+        // epsilon avoids dropping a tick from floating-point accumulation (e.g. 120 * 1/120).
+        let step = TICK_DT_SECONDS - 1e-9;
+        while self.accumulator >= step && (ticks.len() as u64) < MAX_TICKS_PER_ADVANCE {
             let tick = Tick::new(self.next_tick, TICK_DT_SECONDS as f32)?;
             let next_tick = self
                 .next_tick
@@ -160,6 +162,16 @@ mod tests {
         let ticks = clock.advance(TICK_DT_SECONDS * 0.2).unwrap();
         assert_eq!(ticks.len(), 1);
         assert_eq!(ticks[0].number, 0);
+    }
+
+    #[test]
+    fn sixty_fps_frames_yield_twenty_ticks_per_second() {
+        let mut clock = FixedStepLoop::new();
+        let mut count = 0usize;
+        for _ in 0..60 {
+            count += clock.advance(1.0 / 60.0).unwrap().len();
+        }
+        assert_eq!(count, 20);
     }
 
     #[test]
