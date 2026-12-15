@@ -2500,6 +2500,10 @@ dependencies = [
 [[package]]
 name = "world"
 version = "0.1.0"
+dependencies = [
+ "core",
+ "voxel",
+]
 
 [[package]]
 name = "x11-dl"

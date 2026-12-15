@@ -63,7 +63,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 - [x] Drive the headless `server` from the core clock with a bounded tick loop and tick-rate smoke check.
 - [x] Drive the `client` frame loop from the core clock, separating simulation ticks from redraws.
 - [x] Rename user-facing product strings from "Univee" to "Minecraft Rust Edition".
-- [ ] Define minimal `BlockId` and chunk-coordinate/storage contracts in `voxel` and `world` with deterministic tests.
+- [x] Define minimal `BlockId` and chunk-coordinate/storage contracts in `voxel` and `world` with deterministic tests.
 
 **Technical considerations:** Minecraft's simulation tick is 50 ms (20 TPS). Time must be injected, never read from globals (`specs/ENGINE.md`). Accumulated real time must be bounded so a suspended window cannot cause an unbounded catch-up burst. Client/server share the same clock type; rendering never defines simulation truth.
 
