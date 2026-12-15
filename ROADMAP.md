@@ -80,9 +80,9 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 **Objective:** Replace the triangle smoke frame with a real 3D rendering substrate.
 
 - [x] Perspective camera and view/projection matrices (right-handed, Minecraft-like FOV).
-- [ ] Vertex/index buffers, uniform buffers and bind groups.
+- [x] Vertex/index buffers, uniform buffers and bind groups.
 - [x] Depth buffer, backface culling and correct surface reconfiguration.
-- [ ] A drawable test cube driven by CPU-side mesh data from `voxel`.
+- [x] A drawable test cube driven by CPU-side mesh data from `voxel`.
 - [ ] Frame CPU/GPU timing counters behind a debug flag.
 
 **Technical considerations:** No GPU types leak into `world`/`core`/`voxel`/`network`. wgpu backend must remain vendor-agnostic. Validate shaders during development.

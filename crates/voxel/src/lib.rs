@@ -1,5 +1,9 @@
 //! Voxel data structures and meshing contracts.
 
+pub mod mesh;
+
+pub use mesh::{Mesh, Vertex, unit_cube};
+
 use std::fmt;
 
 /// Stable block type identifier for the pinned reference version.

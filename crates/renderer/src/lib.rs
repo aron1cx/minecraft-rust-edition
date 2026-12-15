@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use std::sync::Arc;
+use voxel::Mesh;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
@@ -16,6 +17,9 @@ pub struct Renderer {
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     camera: camera::Camera,
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: wgpu::Buffer,
+    index_count: u32,
     size: PhysicalSize<u32>,
 }
 
@@ -105,6 +109,10 @@ impl Renderer {
 
         let depth_view = create_depth_view(&device, &config);
 
+        let mesh = voxel::unit_cube();
+        let (vertex_buffer, index_buffer, index_count) =
+            create_mesh_buffers(&device, &queue, &mesh);
+
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cube-shader"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -120,7 +128,7 @@ impl Renderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[],
+                buffers: &[vertex_layout()],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -159,6 +167,9 @@ impl Renderer {
             camera_buffer,
             camera_bind_group,
             camera,
+            vertex_buffer,
+            index_buffer,
+            index_count,
             size,
         };
         renderer.write_camera();
@@ -243,7 +254,9 @@ impl Renderer {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
-            pass.draw(0..36, 0..1);
+            pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+            pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.index_count, 0, 0..1);
         }
 
         self.queue.submit(Some(encoder.finish()));
@@ -275,6 +288,50 @@ fn create_depth_view(
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+fn create_mesh_buffers(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mesh: &Mesh,
+) -> (wgpu::Buffer, wgpu::Buffer, u32) {
+    let vertex_bytes = mesh.vertex_bytes();
+    let index_bytes = mesh.index_bytes();
+    let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("mesh-vertices"),
+        size: vertex_bytes.len() as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("mesh-indices"),
+        size: index_bytes.len() as u64,
+        usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&vertex_buffer, 0, &vertex_bytes);
+    queue.write_buffer(&index_buffer, 0, &index_bytes);
+    (vertex_buffer, index_buffer, mesh.indices.len() as u32)
+}
+
+fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRS: [wgpu::VertexAttribute; 2] = [
+        wgpu::VertexAttribute {
+            offset: 0,
+            shader_location: 0,
+            format: wgpu::VertexFormat::Float32x3,
+        },
+        wgpu::VertexAttribute {
+            offset: 12,
+            shader_location: 1,
+            format: wgpu::VertexFormat::Float32x3,
+        },
+    ];
+    wgpu::VertexBufferLayout {
+        array_stride: 24,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ATTRS,
+    }
+}
+
 fn bytemuck_matrix(m: &[[f32; 4]; 4]) -> [u8; 64] {
     let mut out = [0u8; 64];
     let mut i = 0;
@@ -294,47 +351,21 @@ struct Camera {
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
 
+struct VsIn {
+    @location(0) position: vec3<f32>,
+    @location(1) color: vec3<f32>,
+};
+
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) color: vec3<f32>,
 };
 
 @vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> VsOut {
-    // 36 vertices (6 faces * 2 triangles). Positions form a unit cube centered at origin.
-    var positions = array<vec3<f32>, 36>(
-        // front (+Z)
-        vec3<f32>(-0.5, -0.5,  0.5), vec3<f32>( 0.5, -0.5,  0.5), vec3<f32>( 0.5,  0.5,  0.5),
-        vec3<f32>(-0.5, -0.5,  0.5), vec3<f32>( 0.5,  0.5,  0.5), vec3<f32>(-0.5,  0.5,  0.5),
-        // back (-Z)
-        vec3<f32>( 0.5, -0.5, -0.5), vec3<f32>(-0.5, -0.5, -0.5), vec3<f32>(-0.5,  0.5, -0.5),
-        vec3<f32>( 0.5, -0.5, -0.5), vec3<f32>(-0.5,  0.5, -0.5), vec3<f32>( 0.5,  0.5, -0.5),
-        // right (+X)
-        vec3<f32>( 0.5, -0.5,  0.5), vec3<f32>( 0.5, -0.5, -0.5), vec3<f32>( 0.5,  0.5, -0.5),
-        vec3<f32>( 0.5, -0.5,  0.5), vec3<f32>( 0.5,  0.5, -0.5), vec3<f32>( 0.5,  0.5,  0.5),
-        // left (-X)
-        vec3<f32>(-0.5, -0.5, -0.5), vec3<f32>(-0.5, -0.5,  0.5), vec3<f32>(-0.5,  0.5,  0.5),
-        vec3<f32>(-0.5, -0.5, -0.5), vec3<f32>(-0.5,  0.5,  0.5), vec3<f32>(-0.5,  0.5, -0.5),
-        // top (+Y)
-        vec3<f32>(-0.5,  0.5,  0.5), vec3<f32>( 0.5,  0.5,  0.5), vec3<f32>( 0.5,  0.5, -0.5),
-        vec3<f32>(-0.5,  0.5,  0.5), vec3<f32>( 0.5,  0.5, -0.5), vec3<f32>(-0.5,  0.5, -0.5),
-        // bottom (-Y)
-        vec3<f32>(-0.5, -0.5, -0.5), vec3<f32>( 0.5, -0.5, -0.5), vec3<f32>( 0.5, -0.5,  0.5),
-        vec3<f32>(-0.5, -0.5, -0.5), vec3<f32>( 0.5, -0.5,  0.5), vec3<f32>(-0.5, -0.5,  0.5),
-    );
-    var colors = array<vec3<f32>, 6>(
-        vec3<f32>(0.90, 0.35, 0.30), // front
-        vec3<f32>(0.30, 0.85, 0.45), // back
-        vec3<f32>(0.30, 0.55, 0.95), // right
-        vec3<f32>(0.95, 0.80, 0.25), // left
-        vec3<f32>(0.85, 0.55, 0.95), // top
-        vec3<f32>(0.35, 0.85, 0.85), // bottom
-    );
-
+fn vs_main(in: VsIn) -> VsOut {
     var out: VsOut;
-    let face = index / 6u;
-    out.pos = camera.vp * vec4<f32>(positions[index], 1.0);
-    out.color = colors[face];
+    out.pos = camera.vp * vec4<f32>(in.position, 1.0);
+    out.color = in.color;
     return out;
 }
 
@@ -345,11 +376,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 "#;
 #[cfg(test)]
 mod tests {
-    use super::SHADER;
+    use super::{SHADER, vertex_layout};
 
     #[test]
     fn shader_has_entry_points() {
         assert!(SHADER.contains("fn vs_main"));
         assert!(SHADER.contains("fn fs_main"));
+    }
+
+    #[test]
+    fn vertex_layout_matches_voxel_mesh() {
+        let layout = vertex_layout();
+        assert_eq!(layout.array_stride, 24);
+        assert_eq!(layout.attributes.len(), 2);
+        assert_eq!(layout.attributes[0].offset, 0);
+        assert_eq!(layout.attributes[1].offset, 12);
     }
 }
