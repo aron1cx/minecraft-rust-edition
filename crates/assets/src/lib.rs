@@ -47,6 +47,198 @@ pub const MANIFEST_1_21_1: AssetManifest = AssetManifest {
     ],
 };
 
+/// RGBA8 sprite input for atlas building (CPU-side; no renderer/GPU types).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sprite {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Sprite {
+    pub fn new(
+        name: impl Into<String>,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<Self, AssetError> {
+        let name = name.into();
+        if width == 0 || height == 0 {
+            return Err(AssetError::InvalidSprite {
+                name,
+                reason: "width and height must be non-zero".to_owned(),
+            });
+        }
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| AssetError::InvalidSprite {
+                name: name.clone(),
+                reason: "sprite dimensions overflow".to_owned(),
+            })?;
+        if rgba.len() != expected {
+            return Err(AssetError::InvalidSprite {
+                name,
+                reason: format!(
+                    "RGBA byte length mismatch: expected {expected}, got {}",
+                    rgba.len()
+                ),
+            });
+        }
+        Ok(Self {
+            name,
+            width,
+            height,
+            rgba,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtlasEntry {
+    pub name: String,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub u0: f32,
+    pub v0: f32,
+    pub u1: f32,
+    pub v1: f32,
+}
+
+/// Deterministically packed RGBA8 texture atlas.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextureAtlas {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+    pub entries: Vec<AtlasEntry>,
+}
+
+impl TextureAtlas {
+    pub fn entry(&self, name: &str) -> Option<&AtlasEntry> {
+        self.entries.iter().find(|e| e.name == name)
+    }
+}
+
+fn next_power_of_two(value: u32) -> Result<u32, AssetError> {
+    if value == 0 {
+        return Ok(1);
+    }
+    value.checked_next_power_of_two().ok_or_else(|| {
+        AssetError::InvalidAtlas(
+            "atlas dimension overflow while rounding to power of two".to_owned(),
+        )
+    })
+}
+
+/// Builds a deterministic texture atlas. Sprites are packed by sorted name
+/// (then dimensions) into row shelves; atlas size is power-of-two.
+pub fn build_texture_atlas(mut sprites: Vec<Sprite>) -> Result<TextureAtlas, AssetError> {
+    if sprites.is_empty() {
+        return Err(AssetError::InvalidAtlas(
+            "at least one sprite is required".to_owned(),
+        ));
+    }
+    sprites.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then(a.width.cmp(&b.width))
+            .then(a.height.cmp(&b.height))
+            .then(a.rgba.cmp(&b.rgba))
+    });
+
+    let max_width = sprites.iter().map(|s| s.width).max().unwrap_or(1);
+    let total_area: u64 = sprites
+        .iter()
+        .map(|s| s.width as u64 * s.height as u64)
+        .sum();
+    let mut atlas_width =
+        next_power_of_two(max_width.max((total_area as f64).sqrt().ceil() as u32))?;
+
+    loop {
+        let mut x = 0u32;
+        let mut y = 0u32;
+        let mut row_h = 0u32;
+        let mut fits = true;
+        for sprite in &sprites {
+            if sprite.width > atlas_width {
+                fits = false;
+                break;
+            }
+            if x.checked_add(sprite.width)
+                .ok_or_else(|| AssetError::InvalidAtlas("atlas layout overflow".to_owned()))?
+                > atlas_width
+            {
+                y = y
+                    .checked_add(row_h)
+                    .ok_or_else(|| AssetError::InvalidAtlas("atlas layout overflow".to_owned()))?;
+                x = 0;
+                row_h = 0;
+            }
+            x = x
+                .checked_add(sprite.width)
+                .ok_or_else(|| AssetError::InvalidAtlas("atlas layout overflow".to_owned()))?;
+            row_h = row_h.max(sprite.height);
+        }
+        let atlas_height = next_power_of_two(
+            y.checked_add(row_h)
+                .ok_or_else(|| AssetError::InvalidAtlas("atlas layout overflow".to_owned()))?,
+        )?;
+        if fits {
+            let mut pixels = vec![0u8; (atlas_width as usize) * (atlas_height as usize) * 4];
+            let mut entries = Vec::with_capacity(sprites.len());
+            let mut x = 0u32;
+            let mut y = 0u32;
+            let mut row_h = 0u32;
+            for sprite in &sprites {
+                if x + sprite.width > atlas_width {
+                    y += row_h;
+                    x = 0;
+                    row_h = 0;
+                }
+                for row in 0..sprite.height {
+                    let src_start = (row as usize) * (sprite.width as usize) * 4;
+                    let src_end = src_start + (sprite.width as usize) * 4;
+                    let dst_x = (x as usize) * 4;
+                    let dst_y = ((y as usize) + (row as usize)) * (atlas_width as usize) * 4;
+                    let dst_start = dst_y + dst_x;
+                    let dst_end = dst_start + (sprite.width as usize) * 4;
+                    pixels[dst_start..dst_end].copy_from_slice(&sprite.rgba[src_start..src_end]);
+                }
+                let u0 = x as f32 / atlas_width as f32;
+                let v0 = y as f32 / atlas_height as f32;
+                let u1 = (x + sprite.width) as f32 / atlas_width as f32;
+                let v1 = (y + sprite.height) as f32 / atlas_height as f32;
+                entries.push(AtlasEntry {
+                    name: sprite.name.clone(),
+                    x,
+                    y,
+                    width: sprite.width,
+                    height: sprite.height,
+                    u0,
+                    v0,
+                    u1,
+                    v1,
+                });
+                x += sprite.width;
+                row_h = row_h.max(sprite.height);
+            }
+            return Ok(TextureAtlas {
+                width: atlas_width,
+                height: atlas_height,
+                pixels,
+                entries,
+            });
+        }
+        atlas_width = atlas_width
+            .checked_mul(2)
+            .ok_or_else(|| AssetError::InvalidAtlas("atlas width overflow".to_owned()))?;
+    }
+}
+
 /// A validated asset root location.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssetRoot {
@@ -148,6 +340,11 @@ pub enum AssetError {
         found: String,
         hint: String,
     },
+    InvalidSprite {
+        name: String,
+        reason: String,
+    },
+    InvalidAtlas(String),
 }
 
 impl fmt::Display for AssetError {
@@ -182,6 +379,10 @@ impl fmt::Display for AssetError {
                     "asset version mismatch: expected {expected}, found {found}. {hint}"
                 )
             }
+            Self::InvalidSprite { name, reason } => {
+                write!(f, "invalid sprite '{name}': {reason}")
+            }
+            Self::InvalidAtlas(reason) => write!(f, "invalid texture atlas: {reason}"),
         }
     }
 }
@@ -321,5 +522,52 @@ mod tests {
         let asset_root = AssetRoot::discover(Some(root.as_path())).unwrap();
         assert_eq!(asset_root.path(), root.as_path());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    fn solid_rgba(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+        let mut out = Vec::with_capacity((width * height * 4) as usize);
+        for _ in 0..(width * height) {
+            out.extend_from_slice(&rgba);
+        }
+        out
+    }
+
+    #[test]
+    fn texture_atlas_is_deterministic_and_order_independent() {
+        let a = Sprite::new("stone", 2, 2, solid_rgba(2, 2, [10, 20, 30, 255])).unwrap();
+        let b = Sprite::new("dirt", 1, 1, solid_rgba(1, 1, [200, 100, 0, 255])).unwrap();
+        let c = Sprite::new("grass", 2, 1, solid_rgba(2, 1, [0, 200, 0, 255])).unwrap();
+
+        let atlas1 = build_texture_atlas(vec![a.clone(), b.clone(), c.clone()]).unwrap();
+        let atlas2 = build_texture_atlas(vec![c, a, b]).unwrap();
+
+        assert_eq!(atlas1.width, atlas2.width);
+        assert_eq!(atlas1.height, atlas2.height);
+        assert_eq!(atlas1.pixels, atlas2.pixels);
+        assert_eq!(atlas1.entries.len(), 3);
+        let names1: Vec<&str> = atlas1.entries.iter().map(|e| e.name.as_str()).collect();
+        let names2: Vec<&str> = atlas2.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names1, vec!["dirt", "grass", "stone"]);
+        assert_eq!(names1, names2);
+
+        let stone = atlas1.entry("stone").unwrap();
+        assert_eq!(stone.width, 2);
+        assert_eq!(stone.height, 2);
+        assert!(stone.u1 > stone.u0);
+        assert!(stone.v1 > stone.v0);
+        let idx = ((stone.y * atlas1.width + stone.x) * 4) as usize;
+        assert_eq!(&atlas1.pixels[idx..idx + 4], &[10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn sprite_rejects_invalid_rgba_len() {
+        let err = Sprite::new("bad", 2, 2, vec![0u8; 3]).unwrap_err();
+        match err {
+            AssetError::InvalidSprite { name, reason } => {
+                assert_eq!(name, "bad");
+                assert!(reason.contains("expected 16"));
+            }
+            other => panic!("unexpected error: {other}"),
+        }
     }
 }
