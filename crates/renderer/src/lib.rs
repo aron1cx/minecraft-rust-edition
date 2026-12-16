@@ -8,6 +8,9 @@ use winit::window::Window;
 pub mod camera;
 pub mod timing;
 
+pub use camera::{
+    Camera, CameraMode, DEFAULT_FOV_DEGREES, EYE_HEIGHT, MAX_PITCH_RADIANS, lerp_camera,
+};
 pub use timing::FrameTimingCounters;
 
 /// GPU renderer for the client window.
@@ -20,7 +23,7 @@ pub struct Renderer {
     depth_view: wgpu::TextureView,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
-    camera: camera::Camera,
+    camera: Camera,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     index_count: u32,
@@ -102,7 +105,7 @@ impl Renderer {
         };
         surface.configure(&device, &config);
 
-        let camera = camera::Camera::new(config.width as f32 / config.height as f32);
+        let camera = Camera::new(config.width as f32 / config.height as f32);
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("camera-uniform"),
             size: 64,
@@ -244,6 +247,16 @@ impl Renderer {
         self.depth_view = create_depth_view(&self.device, &self.config);
         self.camera.aspect = new_size.width as f32 / new_size.height as f32;
         self.write_camera();
+    }
+
+    pub fn set_camera(&mut self, camera: Camera) {
+        self.camera = camera;
+        self.camera.aspect = self.config.width as f32 / self.config.height.max(1) as f32;
+        self.write_camera();
+    }
+
+    pub fn camera(&self) -> Camera {
+        self.camera
     }
 
     fn write_camera(&self) {

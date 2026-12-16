@@ -64,6 +64,11 @@ impl FixedStepLoop {
         Self::default()
     }
 
+    /// Seconds accumulated toward the next fixed tick (interpolation alpha source).
+    pub fn accumulator(&self) -> f64 {
+        self.accumulator.clamp(0.0, TICK_DT_SECONDS)
+    }
+
     /// Returns the ticks that must be simulated for `elapsed_seconds`.
     /// Fractional time is carried into the next call; whole-tick backlog beyond
     /// [`MAX_TICKS_PER_ADVANCE`] is dropped to avoid a catch-up spiral.

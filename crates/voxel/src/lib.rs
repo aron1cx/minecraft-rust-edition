@@ -1,15 +1,19 @@
 //! Voxel data structures and meshing contracts.
 
 pub mod behavior;
+pub mod chunk;
 pub mod items;
 pub mod mesh;
+pub mod meshing;
 pub mod registry;
 pub mod serialization;
 pub mod state;
 
 pub use behavior::{BehaviorError, BehaviorRegistry, BlockBehavior, HarvestTool};
+pub use chunk::{ChunkSection, ChunkStorage};
 pub use items::{ItemId, ItemRegistry};
 pub use mesh::{Mesh, Vertex, unit_cube};
+pub use meshing::{ChunkNeighbors, mesh_chunk_greedy, mesh_chunk_naive};
 pub use registry::{BlockDefinition, BlockRegistry, REGISTRY_VERSION_1_21_1, RegistryError};
 pub use serialization::{SerializationError, VersionedRegistry, VersionedState};
 pub use state::{BlockState, PropertyDefinition, StateError, StateId, StateRegistry};
@@ -18,7 +22,7 @@ use std::fmt;
 
 /// Stable block type identifier for the pinned reference version.
 /// `0` is reserved for air.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 pub struct BlockId(pub u16);
 
 impl BlockId {
@@ -61,16 +65,16 @@ impl fmt::Display for VoxelError {
 
 impl std::error::Error for VoxelError {}
 
-/// Flat chunk block storage (correctness baseline; compact palettes come later).
+/// Chunk block storage backed by 16x16x16 palette sections.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkBlocks {
-    blocks: Box<[BlockId; CHUNK_VOLUME]>,
+    storage: ChunkStorage,
 }
 
 impl Default for ChunkBlocks {
     fn default() -> Self {
         Self {
-            blocks: Box::new([BlockId::AIR; CHUNK_VOLUME]),
+            storage: ChunkStorage::new(),
         }
     }
 }
@@ -81,31 +85,31 @@ impl ChunkBlocks {
     }
 
     pub fn get(&self, x: i32, y: i32, z: i32) -> Result<BlockId, VoxelError> {
-        let index = index(x, y, z)?;
-        Ok(self.blocks[index])
+        self.storage.get(x, y, z)
     }
 
     pub fn set(&mut self, x: i32, y: i32, z: i32, block: BlockId) -> Result<(), VoxelError> {
-        let index = index(x, y, z)?;
-        self.blocks[index] = block;
-        Ok(())
+        self.storage.set(x, y, z, block)
     }
-}
 
-fn index(x: i32, y: i32, z: i32) -> Result<usize, VoxelError> {
-    if !in_bounds(x, y, z) {
-        return Err(VoxelError::OutOfBounds { x, y, z });
+    /// Deterministic content version for mesh caching.
+    pub fn content_version(&self) -> u64 {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for y in 0..CHUNK_HEIGHT as i32 {
+            for z in 0..CHUNK_DEPTH as i32 {
+                for x in 0..CHUNK_WIDTH as i32 {
+                    let v = self.get(x, y, z).unwrap_or(BlockId::AIR).0 as u64;
+                    h ^= v;
+                    h = h.wrapping_mul(0x100000001b3);
+                }
+            }
+        }
+        h
     }
-    let x = x as usize;
-    let y = y as usize;
-    let z = z as usize;
-    Ok(y * (CHUNK_WIDTH * CHUNK_DEPTH) + z * CHUNK_WIDTH + x)
-}
 
-fn in_bounds(x: i32, y: i32, z: i32) -> bool {
-    (0..CHUNK_WIDTH as i32).contains(&x)
-        && (0..CHUNK_HEIGHT as i32).contains(&y)
-        && (0..CHUNK_DEPTH as i32).contains(&z)
+    pub fn storage(&self) -> &ChunkStorage {
+        &self.storage
+    }
 }
 
 #[cfg(test)]
@@ -162,25 +166,6 @@ mod tests {
     }
 
     #[test]
-    fn index_is_deterministic_and_distinct() {
-        let a = index(1, 2, 3).unwrap();
-        let b = index(1, 2, 3).unwrap();
-        let c = index(3, 2, 1).unwrap();
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-        assert_eq!(index(0, 0, 0).unwrap(), 0);
-        assert_eq!(
-            index(
-                CHUNK_WIDTH as i32 - 1,
-                CHUNK_HEIGHT as i32 - 1,
-                CHUNK_DEPTH as i32 - 1
-            )
-            .unwrap(),
-            CHUNK_VOLUME - 1
-        );
-    }
-
-    #[test]
     fn chunk_constants_match_reference_shape() {
         assert_eq!(CHUNK_WIDTH, 16);
         assert_eq!(CHUNK_DEPTH, 16);
@@ -188,5 +173,14 @@ mod tests {
         assert_eq!(SECTION_HEIGHT, 16);
         assert_eq!(SECTIONS_PER_CHUNK, 24);
         assert_eq!(CHUNK_VOLUME, 98_304);
+    }
+
+    #[test]
+    fn content_version_changes_on_edit() {
+        let mut a = ChunkBlocks::new();
+        let v1 = a.content_version();
+        a.set(0, 0, 0, BlockId(1)).unwrap();
+        let v2 = a.content_version();
+        assert_ne!(v1, v2);
     }
 }

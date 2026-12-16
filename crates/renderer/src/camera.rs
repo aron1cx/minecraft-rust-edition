@@ -1,6 +1,22 @@
 use std::f32::consts::PI;
 
-/// First-person camera parameters.
+/// Camera mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraMode {
+    FirstPerson,
+    ThirdPersonBack,
+}
+
+impl CameraMode {
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::FirstPerson => Self::ThirdPersonBack,
+            Self::ThirdPersonBack => Self::FirstPerson,
+        }
+    }
+}
+
+/// First-person/third-person camera parameters.
 /// Matrices are column-major and use wgpu depth range (0..1).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -13,34 +29,81 @@ pub struct Camera {
     pub aspect: f32,
     pub near: f32,
     pub far: f32,
+    pub mode: CameraMode,
+    pub third_person_distance: f32,
 }
+
+pub const DEFAULT_FOV_DEGREES: f32 = 70.0;
+pub const MIN_FOV_DEGREES: f32 = 30.0;
+pub const MAX_FOV_DEGREES: f32 = 110.0;
+pub const MAX_PITCH_RADIANS: f32 = 89.0 * PI / 180.0;
+pub const EYE_HEIGHT: f32 = 1.62;
 
 impl Camera {
     pub fn new(aspect: f32) -> Self {
         Self {
-            position: [0.0, 0.0, 2.0],
+            position: [0.0, EYE_HEIGHT, 2.0],
             yaw_radians: -PI / 2.0,
             pitch_radians: 0.0,
-            fov_y_degrees: 70.0,
+            fov_y_degrees: DEFAULT_FOV_DEGREES,
             aspect,
             near: 0.1,
             far: 1000.0,
+            mode: CameraMode::FirstPerson,
+            third_person_distance: 4.0,
+        }
+    }
+
+    pub fn clamp_pitch(&mut self) {
+        self.pitch_radians = self
+            .pitch_radians
+            .clamp(-MAX_PITCH_RADIANS, MAX_PITCH_RADIANS);
+    }
+
+    pub fn clamp_fov(&mut self) {
+        self.fov_y_degrees = self.fov_y_degrees.clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES);
+    }
+
+    pub fn forward(&self) -> [f32; 3] {
+        let (sy, cy) = self.yaw_radians.sin_cos();
+        let (sp, cp) = self.pitch_radians.sin_cos();
+        normalize([cy * cp, sp, sy * cp])
+    }
+
+    pub fn look_target(&self) -> [f32; 3] {
+        let f = self.forward();
+        [
+            self.position[0] + f[0],
+            self.position[1] + f[1],
+            self.position[2] + f[2],
+        ]
+    }
+
+    pub fn eye_position(&self) -> [f32; 3] {
+        match self.mode {
+            CameraMode::FirstPerson => self.position,
+            CameraMode::ThirdPersonBack => {
+                let f = self.forward();
+                [
+                    self.position[0] - f[0] * self.third_person_distance,
+                    self.position[1] - f[1] * self.third_person_distance,
+                    self.position[2] - f[2] * self.third_person_distance,
+                ]
+            }
         }
     }
 
     pub fn view_matrix(&self) -> [[f32; 4]; 4] {
-        let (sy, cy) = self.yaw_radians.sin_cos();
-        let (sp, cp) = self.pitch_radians.sin_cos();
-        // Minecraft-like: yaw 0 points to -Z, positive yaw turns toward -X.
-        let forward = normalize([cy * cp, sp, sy * cp]);
+        let eye = self.eye_position();
+        let forward = self.forward();
         let up = [0.0, 1.0, 0.0];
-        look_to_rh(self.position, forward, up)
+        look_to_rh(eye, forward, up)
     }
 
     pub fn projection_matrix(&self) -> [[f32; 4]; 4] {
         perspective_rh_zo(
             self.fov_y_degrees.to_radians(),
-            self.aspect,
+            self.aspect.max(0.0001),
             self.near,
             self.far,
         )
@@ -55,7 +118,6 @@ fn look_to_rh(eye: [f32; 3], dir: [f32; 3], up: [f32; 3]) -> [[f32; 4]; 4] {
     let f = normalize(dir);
     let s = normalize(cross(f, up));
     let u = cross(s, f);
-    // Column-major.
     [
         [s[0], u[0], -f[0], 0.0],
         [s[1], u[1], -f[1], 0.0],
@@ -114,6 +176,21 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
     [v[0] / len, v[1] / len, v[2] / len]
 }
 
+/// Interpolate camera state for rendering between simulation ticks.
+pub fn lerp_camera(prev: &Camera, next: &Camera, alpha: f32) -> Camera {
+    let t = alpha.clamp(0.0, 1.0);
+    let mut c = *next;
+    c.position = [
+        prev.position[0] + (next.position[0] - prev.position[0]) * t,
+        prev.position[1] + (next.position[1] - prev.position[1]) * t,
+        prev.position[2] + (next.position[2] - prev.position[2]) * t,
+    ];
+    // yaw/pitch: simple lerp is fine for small deltas; keep deterministic.
+    c.yaw_radians = prev.yaw_radians + (next.yaw_radians - prev.yaw_radians) * t;
+    c.pitch_radians = prev.pitch_radians + (next.pitch_radians - prev.pitch_radians) * t;
+    c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,12 +210,10 @@ mod tests {
     #[test]
     fn perspective_rh_zo_has_wgpu_depth_range() {
         let m = perspective_rh_zo(90_f32.to_radians(), 1.0, 1.0, 10.0);
-        // near plane maps to 0, far plane maps to 1 in wgpu.
         let near_clip = mul_mat4_vec4(m, [0.0, 0.0, -1.0, 1.0]);
         let far_clip = mul_mat4_vec4(m, [0.0, 0.0, -10.0, 1.0]);
         approx_eq(near_clip[2] / near_clip[3], 0.0);
         approx_eq(far_clip[2] / far_clip[3], 1.0);
-        // right-handed: forward is -Z, so projected w is -z.
         approx_eq(near_clip[3], 1.0);
     }
 
@@ -157,12 +232,12 @@ mod tests {
     #[test]
     fn camera_default_uses_minecraft_like_fov() {
         let cam = Camera::new(16.0 / 9.0);
-        assert_eq!(cam.fov_y_degrees, 70.0);
+        assert_eq!(cam.fov_y_degrees, DEFAULT_FOV_DEGREES);
         let view = cam.view_matrix();
-        // Looking toward -Z from z=2 should translate camera by -2 in view Z.
+        // Camera at (0, EYE_HEIGHT, 2) looking -Z: origin appears at (0, -EYE_HEIGHT, -2).
         let p = mul_mat4_vec4(view, [0.0, 0.0, 0.0, 1.0]);
         approx_eq(p[0], 0.0);
-        approx_eq(p[1], 0.0);
+        approx_eq(p[1], -EYE_HEIGHT);
         approx_eq(p[2], -2.0);
         approx_eq(p[3], 1.0);
     }
@@ -173,6 +248,43 @@ mod tests {
         let vp = cam.view_projection_matrix();
         let expected = mul_mat4(cam.projection_matrix(), cam.view_matrix());
         assert_mat_near(vp, expected);
+    }
+
+    #[test]
+    fn pitch_clamps_to_vanilla_limit() {
+        let mut cam = Camera::new(1.0);
+        cam.pitch_radians = 2.0;
+        cam.clamp_pitch();
+        assert!(cam.pitch_radians <= MAX_PITCH_RADIANS);
+        cam.pitch_radians = -2.0;
+        cam.clamp_pitch();
+        assert!(cam.pitch_radians >= -MAX_PITCH_RADIANS);
+    }
+
+    #[test]
+    fn fov_clamps() {
+        let mut cam = Camera::new(1.0);
+        cam.fov_y_degrees = 200.0;
+        cam.clamp_fov();
+        assert_eq!(cam.fov_y_degrees, MAX_FOV_DEGREES);
+    }
+
+    #[test]
+    fn third_person_moves_eye_back() {
+        let mut cam = Camera::new(1.0);
+        cam.mode = CameraMode::ThirdPersonBack;
+        let eye = cam.eye_position();
+        assert!(eye[2] > cam.position[2]);
+    }
+
+    #[test]
+    fn interpolation_is_linear() {
+        let mut a = Camera::new(1.0);
+        let mut b = Camera::new(1.0);
+        a.position = [0.0, 0.0, 0.0];
+        b.position = [10.0, 0.0, 0.0];
+        let c = lerp_camera(&a, &b, 0.5);
+        approx_eq(c.position[0], 5.0);
     }
 
     fn mul_mat4_vec4(m: [[f32; 4]; 4], v: [f32; 4]) -> [f32; 4] {

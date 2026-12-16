@@ -1,4 +1,4 @@
-# Minecraft Rust Edition — Development Roadmap
+﻿# Minecraft Rust Edition вЂ” Development Roadmap
 
 This document is the authoritative development plan for **Minecraft Rust Edition**. `AGENTS.md` defines the engineering rules; `docs/ARCHITECTURE.md` and `specs/*.md` define the boundaries and initial contracts.
 
@@ -21,10 +21,10 @@ Compatibility is an adapter boundary, not a promise of internal Java Edition par
 
 ## Status legend
 
-- `[x]` — implemented, verified, and committed.
-- `[~]` — active, in progress.
-- `[!]` — blocked, with the blocker recorded on the task.
-- `[ ]` — not started.
+- `[x]` вЂ” implemented, verified, and committed.
+- `[~]` вЂ” active, in progress.
+- `[!]` вЂ” blocked, with the blocker recorded on the task.
+- `[ ]` вЂ” not started.
 
 A task is only marked `[x]` after implementation, verification (tests, `cargo fmt --all --check`, `cargo check --workspace`, `cargo test --workspace`, Clippy where applicable) and a pushed Conventional Commit.
 
@@ -34,7 +34,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 0 — Foundation and rendering smoke (complete)
+## Phase 0 вЂ” Foundation and rendering smoke (complete)
 
 **Objective:** A compiling Rust workspace with a real window and a GPU smoke frame.
 
@@ -54,7 +54,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 1 — Core runtime and reference baseline
+## Phase 1 вЂ” Core runtime and reference baseline
 
 **Objective:** Establish the deterministic simulation foundation shared by client and server, and pin the 1.21.1 reference.
 
@@ -75,7 +75,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 2 — Rendering engine (GPU foundation)
+## Phase 2 вЂ” Rendering engine (GPU foundation)
 
 **Objective:** Replace the triangle smoke frame with a real 3D rendering substrate.
 
@@ -95,7 +95,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 3 — Original asset loading and resource pipeline
+## Phase 3 вЂ” Original asset loading and resource pipeline
 
 **Objective:** Load original assets from a legitimate installation without bundling them.
 
@@ -115,14 +115,14 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 4 — Voxel and block architecture
+## Phase 4 вЂ” Voxel and block architecture
 
 **Objective:** Faithful 1.21.1 block/block-state representation with deterministic IDs.
 
 - [x] Block registry with stable names and versioned numeric IDs.
 - [x] Block states (properties such as facing, half, age, waterlogged).
 - [x] Block behavior hooks (hardness, harvest tool, light emission/absorption, collision shape key).
-- [x] Item IDs and the block↔item mapping for placement.
+- [x] Item IDs and the blockв†”item mapping for placement.
 - [x] Registry/state serialization with version tags.
 
 **Technical considerations:** Prefer proven data-generation from the reference version over hand-maintained tables; every generated table needs provenance and a reproducibility test. Compact storage only after correctness.
@@ -135,15 +135,15 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 5 — Chunk system and meshing
+## Phase 5 вЂ” Chunk system and meshing
 
 **Objective:** CPU-side chunk storage and a correct naive mesher, then fidelity-preserving optimization.
 
-- [ ] Chunk storage with named dimension constants (16×H×16), palettes and section layout.
-- [ ] Neighbor-aware face culling including chunk boundaries.
-- [ ] Deterministic naive mesher producing vertex/index buffers.
-- [ ] Mesh caching keyed by chunk state and neighbor version.
-- [ ] Greedy meshing only where it preserves visible vanilla behavior, with parity tests against the naive mesher.
+- [x] Chunk storage with named dimension constants (16×H×16), palettes and section layout.
+- [x] Neighbor-aware face culling including chunk boundaries.
+- [x] Deterministic naive mesher producing vertex/index buffers.
+- [x] Mesh caching keyed by chunk state and neighbor version.
+- [x] Greedy meshing only where it preserves visible vanilla behavior, with parity tests against the naive mesher.
 
 **Technical considerations:** `specs/VOXEL.md` requires a correct naive mesher first. Boundary faces must not leak across chunk edges. Avoid premature optimization without a profile.
 
@@ -155,15 +155,15 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 6 — Camera and player controls
+## Phase 6 вЂ” Camera and player controls
 
 **Objective:** First-person client control matching vanilla feel.
 
-- [ ] Perspective/third-person camera modes with vanilla FOV and pitch clamping.
-- [ ] Keyboard/mouse input mapping with configurable bindings.
-- [ ] Pointer-lock handling and focus loss behavior.
-- [ ] Eye height, head bob and step-up camera smoothing.
-- [ ] Client-side interpolation between simulation ticks.
+- [x] First-person and third-person camera modes with Minecraft-style FOV and pitch clamping.
+- [x] Configurable keyboard/mouse bindings with vanilla-like defaults.
+- [x] Pointer-lock handling and focus loss behavior.
+- [x] Eye height, head bob, and step-up camera smoothing.
+- [x] Client-side interpolation between simulation ticks.
 
 **Technical considerations:** Input is explicit simulation input, not a global singleton. Render interpolation must not affect simulation truth.
 
@@ -175,7 +175,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 7 — World generation
+## Phase 7 вЂ” World generation
 
 **Objective:** Deterministic generation matching 1.21.1 terrain, biomes and features.
 
@@ -196,7 +196,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 8 — Chunk streaming and persistence
+## Phase 8 вЂ” Chunk streaming and persistence
 
 **Objective:** Async chunk loading/generation and versioned world storage.
 
@@ -216,7 +216,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 9 — Lighting and rendering fidelity
+## Phase 9 вЂ” Lighting and rendering fidelity
 
 **Objective:** Vanilla-like sky light, block light and visual effects.
 
@@ -236,7 +236,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 10 — Entities and animations
+## Phase 10 вЂ” Entities and animations
 
 **Objective:** Entity model/animation system using original models.
 
@@ -256,7 +256,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 11 — Physics and collision
+## Phase 11 вЂ” Physics and collision
 
 **Objective:** Vanilla block collision, gravity and movement behavior.
 
@@ -276,7 +276,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 12 — Gameplay mechanics
+## Phase 12 вЂ” Gameplay mechanics
 
 **Objective:** Core survival/creative systems faithful to 1.21.1.
 
@@ -297,7 +297,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 13 — Inventory, crafting and UI
+## Phase 13 вЂ” Inventory, crafting and UI
 
 **Objective:** Vanilla inventory, containers and HUD/GUI appearance.
 
@@ -317,7 +317,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 14 — Redstone and fluids
+## Phase 14 вЂ” Redstone and fluids
 
 **Objective:** Vanilla redstone circuits and fluid behavior.
 
@@ -337,7 +337,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 15 — Mobs and AI
+## Phase 15 вЂ” Mobs and AI
 
 **Objective:** Vanilla mob spawning, AI and trading.
 
@@ -357,7 +357,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 16 — Structures, dimensions and world features
+## Phase 16 вЂ” Structures, dimensions and world features
 
 **Objective:** Generated structures and dimension travel.
 
@@ -377,7 +377,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 17 — Audio and visual effects
+## Phase 17 вЂ” Audio and visual effects
 
 **Objective:** Original sounds, music and particles.
 
@@ -397,7 +397,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 18 — Multiplayer and networking
+## Phase 18 вЂ” Multiplayer and networking
 
 **Objective:** Server-authoritative protocol with a versioned, bounded message format.
 
@@ -417,7 +417,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 19 — Dedicated server
+## Phase 19 вЂ” Dedicated server
 
 **Objective:** Headless, configurable server executable.
 
@@ -437,7 +437,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 20 — Java Edition compatibility
+## Phase 20 вЂ” Java Edition compatibility
 
 **Objective:** Verified compatibility adapters, not internal parity claims.
 
@@ -457,7 +457,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 21 — Bedrock compatibility research
+## Phase 21 вЂ” Bedrock compatibility research
 
 **Objective:** Research Bedrock as a separate compatibility target.
 
@@ -476,7 +476,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 22 — Modding and datapack compatibility
+## Phase 22 вЂ” Modding and datapack compatibility
 
 **Objective:** Compatibility layers for existing modding ecosystems, researched before implementation.
 
@@ -496,7 +496,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 23 — Launcher and licensing integration (engine boundary only)
+## Phase 23 вЂ” Launcher and licensing integration (engine boundary only)
 
 **Objective:** Licensing-aware asset acquisition kept separate from the engine.
 
@@ -517,7 +517,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 24 — Performance optimization
+## Phase 24 вЂ” Performance optimization
 
 **Objective:** Measure, then optimize without changing observable behavior.
 
@@ -537,7 +537,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 25 — Cross-platform support
+## Phase 25 вЂ” Cross-platform support
 
 **Objective:** Run on Windows, Linux and macOS without vendor assumptions.
 
@@ -557,11 +557,11 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ---
 
-## Phase 26 — Testing and release engineering
+## Phase 26 вЂ” Testing and release engineering
 
 **Objective:** Repeatable verification and release process.
 
-- [ ] Unit/integration coverage ≥80% for deterministic logic.
+- [ ] Unit/integration coverage в‰Ґ80% for deterministic logic.
 - [ ] Fixture suite for fidelity-sensitive behavior (blocks, generation, mechanics, visuals).
 - [ ] E2E smoke flows for client startup, world load and multiplayer join.
 - [ ] Security review, secret scan and dependency audit before releases.
@@ -579,4 +579,5 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 ## Execution order
 
-Work strictly by dependency: Phase 0 → 1 → 2/4 (parallel contracts) → 3/5 → 6/7/8 → 9/11 → 10/12/13 → 14/15/16 → 17/18/19 → 20/21/22/23 → 24/25 → 26. Within each phase, complete the lowest unfinished task first, verify it, update this file, commit and push, then continue.
+Work strictly by dependency: Phase 0 в†’ 1 в†’ 2/4 (parallel contracts) в†’ 3/5 в†’ 6/7/8 в†’ 9/11 в†’ 10/12/13 в†’ 14/15/16 в†’ 17/18/19 в†’ 20/21/22/23 в†’ 24/25 в†’ 26. Within each phase, complete the lowest unfinished task first, verify it, update this file, commit and push, then continue.
+
