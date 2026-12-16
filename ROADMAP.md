@@ -103,7 +103,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 - [x] Texture atlas builder with deterministic ordering and stable UV mapping.
 - [x] Block/item model JSON parsing for the reference version.
 - [x] Resource-pack layering order and override semantics.
-- [ ] Clear, actionable errors for missing or wrong-version assets.
+- [x] Clear, actionable errors for missing or wrong-version assets.
 
 **Technical considerations:** Asset acquisition stays separate from the engine (Phase 23). No proprietary bytes in the repository or test fixtures; tests use generated placeholders with the same shape.
 

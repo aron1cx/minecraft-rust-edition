@@ -12,6 +12,14 @@ use serde::Deserialize;
 /// Pinned reference version for asset compatibility.
 pub const REFERENCE_ASSET_VERSION: &str = "1.21.1";
 
+const ASSET_VERSION_FILE: &str = "version.json";
+
+#[derive(Debug, Deserialize)]
+struct AssetVersionMetadata {
+    #[serde(default)]
+    id: Option<String>,
+}
+
 /// A required asset path relative to an asset root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequiredAsset {
@@ -385,6 +393,41 @@ impl AssetRoot {
         &self.path
     }
 
+    /// Checks optional root version metadata when present.
+    pub fn validate_reference_version(&self) -> Result<(), AssetError> {
+        let path = self.path.join(ASSET_VERSION_FILE);
+        if !path.exists() {
+            return Ok(());
+        }
+        let text = std::fs::read_to_string(&path).map_err(|err| AssetError::VersionRead {
+            path: path.clone(),
+            reason: err.to_string(),
+            hint: format!(
+                "expected a readable version marker with {{\"id\":\"{REFERENCE_ASSET_VERSION}\"}} at {}.",
+                path.display()
+            ),
+        })?;
+        let metadata: AssetVersionMetadata =
+            serde_json::from_str(&text).map_err(|err| AssetError::VersionParse {
+                path: path.clone(),
+                reason: err.to_string(),
+                hint: format!(
+                    "expected a JSON object with an \"id\" field set to \"{REFERENCE_ASSET_VERSION}\"."
+                ),
+            })?;
+        let found = metadata.id.unwrap_or_else(|| "<missing id>".to_owned());
+        if found != REFERENCE_ASSET_VERSION {
+            return Err(AssetError::VersionMismatch {
+                expected: REFERENCE_ASSET_VERSION.to_owned(),
+                found,
+                hint: format!(
+                    "MRE currently targets Minecraft Java Edition {REFERENCE_ASSET_VERSION}; use a matching asset root or update the reference version ADR."
+                ),
+            });
+        }
+        Ok(())
+    }
+
     /// Verifies every required manifest entry exists under this root.
     pub fn validate_manifest(&self, manifest: &AssetManifest) -> Result<(), AssetError> {
         if manifest.version != REFERENCE_ASSET_VERSION {
@@ -396,6 +439,7 @@ impl AssetRoot {
                 ),
             });
         }
+        self.validate_reference_version()?;
         for asset in manifest.required {
             let full = self.path.join(asset.relative_path);
             if !full.exists() {
@@ -541,6 +585,16 @@ pub enum AssetError {
         found: String,
         hint: String,
     },
+    VersionRead {
+        path: PathBuf,
+        reason: String,
+        hint: String,
+    },
+    VersionParse {
+        path: PathBuf,
+        reason: String,
+        hint: String,
+    },
     InvalidSprite {
         name: String,
         reason: String,
@@ -594,6 +648,20 @@ impl fmt::Display for AssetError {
                 write!(
                     f,
                     "asset version mismatch: expected {expected}, found {found}. {hint}"
+                )
+            }
+            Self::VersionRead { path, reason, hint } => {
+                write!(
+                    f,
+                    "could not read asset version metadata at {}: {reason}. {hint}",
+                    path.display()
+                )
+            }
+            Self::VersionParse { path, reason, hint } => {
+                write!(
+                    f,
+                    "invalid asset version metadata at {}: {reason}. {hint}",
+                    path.display()
                 )
             }
             Self::InvalidSprite { name, reason } => {
@@ -966,5 +1034,66 @@ mod tests {
                 other => panic!("unexpected result for {bad}: {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn asset_root_accepts_matching_version_marker() {
+        let root = make_valid_root("matching-version");
+        fs::write(root.join("version.json"), r#"{"id":"1.21.1"}"#).unwrap();
+        let result = AssetRoot::from_path(root.clone())
+            .unwrap()
+            .validate_manifest(&MANIFEST_1_21_1);
+        assert!(result.is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn asset_root_reports_wrong_version_marker_actionably() {
+        let root = make_valid_root("wrong-version");
+        fs::write(root.join("version.json"), r#"{"id":"1.20.1"}"#).unwrap();
+        let result = AssetRoot::from_path(root.clone())
+            .unwrap()
+            .validate_manifest(&MANIFEST_1_21_1);
+        match result {
+            Err(AssetError::VersionMismatch {
+                expected,
+                found,
+                hint,
+            }) => {
+                assert_eq!(expected, "1.21.1");
+                assert_eq!(found, "1.20.1");
+                assert!(hint.contains("1.21.1"));
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn asset_root_reports_malformed_version_marker_actionably() {
+        let root = make_valid_root("malformed-version");
+        fs::write(root.join("version.json"), "{").unwrap();
+        let result = AssetRoot::from_path(root.clone())
+            .unwrap()
+            .validate_manifest(&MANIFEST_1_21_1);
+        match result {
+            Err(AssetError::VersionParse { path, reason, hint }) => {
+                assert!(path.ends_with("version.json"));
+                assert!(!reason.is_empty());
+                assert!(hint.contains("1.21.1"));
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn asset_root_accepts_missing_version_marker() {
+        let root = make_valid_root("missing-version-marker");
+        let result = AssetRoot::from_path(root.clone())
+            .unwrap()
+            .validate_manifest(&MANIFEST_1_21_1);
+        assert!(result.is_ok());
+        fs::remove_dir_all(root).unwrap();
     }
 }
