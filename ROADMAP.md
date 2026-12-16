@@ -101,7 +101,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 - [x] Asset root discovery contract and manifest of required 1.21.1 assets.
 - [x] Texture atlas builder with deterministic ordering and stable UV mapping.
-- [ ] Block/item model JSON parsing for the reference version.
+- [x] Block/item model JSON parsing for the reference version.
 - [ ] Resource-pack layering order and override semantics.
 - [ ] Clear, actionable errors for missing or wrong-version assets.
 

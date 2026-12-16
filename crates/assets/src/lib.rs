@@ -3,8 +3,11 @@
 //! This crate defines the contract for locating a legitimate Minecraft
 //! Java Edition 1.21.1 asset root. It does not bundle proprietary assets.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
 
 /// Pinned reference version for asset compatibility.
 pub const REFERENCE_ASSET_VERSION: &str = "1.21.1";
@@ -46,6 +49,95 @@ pub const MANIFEST_1_21_1: AssetManifest = AssetManifest {
         },
     ],
 };
+
+/// Minimal Minecraft 1.21.1 block/item model JSON shape.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BlockModel {
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub textures: BTreeMap<String, String>,
+    #[serde(default)]
+    pub elements: Vec<ModelElement>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ModelElement {
+    pub from: [f32; 3],
+    pub to: [f32; 3],
+    #[serde(default)]
+    pub faces: BTreeMap<String, ModelFace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ModelFace {
+    pub texture: String,
+    #[serde(default)]
+    pub uv: Option<[f32; 4]>,
+    #[serde(default)]
+    pub cullface: Option<String>,
+}
+
+/// Loads a block/item model JSON file.
+pub fn load_model_json(path: &Path) -> Result<BlockModel, AssetError> {
+    let text = std::fs::read_to_string(path).map_err(|reason| AssetError::ModelRead {
+        path: path.to_path_buf(),
+        reason: reason.to_string(),
+    })?;
+    parse_model_json_str(&text, path)
+}
+
+/// Parses a block/item model JSON string (used by generated-fixture tests).
+pub fn parse_model_json_str(text: &str, source: &Path) -> Result<BlockModel, AssetError> {
+    let model: BlockModel =
+        serde_json::from_str(text).map_err(|reason| AssetError::ModelParse {
+            path: source.to_path_buf(),
+            reason: reason.to_string(),
+        })?;
+    validate_model(&model, source)?;
+    Ok(model)
+}
+
+fn validate_model(model: &BlockModel, source: &Path) -> Result<(), AssetError> {
+    let has_parent = model
+        .parent
+        .as_ref()
+        .is_some_and(|parent| !parent.trim().is_empty());
+    if !has_parent && model.elements.is_empty() {
+        return Err(AssetError::ModelParse {
+            path: source.to_path_buf(),
+            reason: "model must declare a parent or at least one element".to_owned(),
+        });
+    }
+    for (index, element) in model.elements.iter().enumerate() {
+        for axis in 0..3 {
+            if !(0.0..=16.0).contains(&element.from[axis])
+                || !(0.0..=16.0).contains(&element.to[axis])
+                || element.from[axis] > element.to[axis]
+            {
+                return Err(AssetError::ModelParse {
+                    path: source.to_path_buf(),
+                    reason: format!("element {index} has invalid coordinates on axis {axis}"),
+                });
+            }
+        }
+        if element.faces.is_empty() {
+            return Err(AssetError::ModelParse {
+                path: source.to_path_buf(),
+                reason: format!("element {index} must declare at least one face"),
+            });
+        }
+        for (name, face) in &element.faces {
+            if face.texture.trim().is_empty() {
+                return Err(AssetError::ModelParse {
+                    path: source.to_path_buf(),
+                    reason: format!("element {index} face '{name}' has an empty texture reference"),
+                });
+            }
+        }
+    }
+    Ok(())
+}
 
 /// RGBA8 sprite input for atlas building (CPU-side; no renderer/GPU types).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -345,6 +437,14 @@ pub enum AssetError {
         reason: String,
     },
     InvalidAtlas(String),
+    ModelRead {
+        path: PathBuf,
+        reason: String,
+    },
+    ModelParse {
+        path: PathBuf,
+        reason: String,
+    },
 }
 
 impl fmt::Display for AssetError {
@@ -383,6 +483,14 @@ impl fmt::Display for AssetError {
                 write!(f, "invalid sprite '{name}': {reason}")
             }
             Self::InvalidAtlas(reason) => write!(f, "invalid texture atlas: {reason}"),
+            Self::ModelRead { path, reason } => {
+                write!(f, "failed to read model JSON {}: {reason}", path.display())
+            }
+            Self::ModelParse { path, reason } => write!(
+                f,
+                "failed to parse model JSON {}: {reason}. Expected a Minecraft 1.21.1 block/item model shape.",
+                path.display()
+            ),
         }
     }
 }
@@ -566,6 +674,61 @@ mod tests {
             AssetError::InvalidSprite { name, reason } => {
                 assert_eq!(name, "bad");
                 assert!(reason.contains("expected 16"));
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn parses_block_model_json_fixture() {
+        let json = r##"{
+            "parent": "minecraft:block/cube_all",
+            "textures": { "all": "minecraft:block/stone" },
+            "elements": [{
+                "from": [0, 0, 0],
+                "to": [16, 16, 16],
+                "faces": {
+                    "north": { "texture": "#all", "uv": [0,0,16,16], "cullface": "north" },
+                    "south": { "texture": "#all" }
+                }
+            }]
+        }"##;
+        let model = parse_model_json_str(json, Path::new("stone.json")).unwrap();
+        assert_eq!(model.parent.as_deref(), Some("minecraft:block/cube_all"));
+        assert_eq!(
+            model.textures.get("all").map(String::as_str),
+            Some("minecraft:block/stone")
+        );
+        assert_eq!(model.elements.len(), 1);
+        assert_eq!(model.elements[0].from, [0.0, 0.0, 0.0]);
+        assert_eq!(model.elements[0].faces["north"].texture, "#all");
+        assert_eq!(
+            model.elements[0].faces["north"].cullface.as_deref(),
+            Some("north")
+        );
+        assert_eq!(model.elements[0].faces["south"].uv, None);
+    }
+
+    #[test]
+    fn model_parse_rejects_missing_parent_and_elements() {
+        let json = r#"{"textures":{"all":"minecraft:block/stone"}}"#;
+        let err = parse_model_json_str(json, Path::new("bad.json")).unwrap_err();
+        match err {
+            AssetError::ModelParse { path, reason } => {
+                assert!(path.ends_with("bad.json"));
+                assert!(reason.contains("parent") || reason.contains("element"));
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn load_model_json_reports_missing_file_actionably() {
+        let err = load_model_json(Path::new("nope/missing-model.json")).unwrap_err();
+        match err {
+            AssetError::ModelRead { path, reason } => {
+                assert!(path.ends_with("missing-model.json"));
+                assert!(!reason.is_empty());
             }
             other => panic!("unexpected error: {other}"),
         }
