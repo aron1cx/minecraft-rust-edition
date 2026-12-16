@@ -99,7 +99,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 **Objective:** Load original assets from a legitimate installation without bundling them.
 
-- [ ] Asset root discovery contract and manifest of required 1.21.1 assets.
+- [x] Asset root discovery contract and manifest of required 1.21.1 assets.
 - [ ] Texture atlas builder with deterministic ordering and stable UV mapping.
 - [ ] Block/item model JSON parsing for the reference version.
 - [ ] Resource-pack layering order and override semantics.
