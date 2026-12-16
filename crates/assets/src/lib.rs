@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -411,6 +411,115 @@ impl AssetRoot {
     }
 }
 
+/// A named asset root in an ordered resource-stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourcePack {
+    name: String,
+    root: AssetRoot,
+}
+
+impl ResourcePack {
+    pub fn new<S: Into<String>>(name: S, root: AssetRoot) -> Self {
+        Self {
+            name: name.into(),
+            root,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn root(&self) -> &AssetRoot {
+        &self.root
+    }
+}
+
+/// The winning location for an asset lookup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedAsset {
+    pub relative_path: String,
+    pub path: PathBuf,
+    pub pack: String,
+}
+
+/// Ordered resource layers. Packs listed later override earlier packs.
+#[derive(Debug, Clone, Default)]
+pub struct ResourceLayers {
+    packs: Vec<ResourcePack>,
+}
+
+impl ResourceLayers {
+    pub fn new(packs: Vec<ResourcePack>) -> Self {
+        Self { packs }
+    }
+
+    pub fn resolve(&self, relative_path: &str) -> Result<ResolvedAsset, AssetError> {
+        validate_relative_asset_path(relative_path)?;
+        let mut searched = Vec::with_capacity(self.packs.len());
+        for pack in self.packs.iter().rev() {
+            let path = pack.root.path().join(relative_path);
+            searched.push(path.display().to_string());
+            if path.is_file() {
+                return Ok(ResolvedAsset {
+                    relative_path: relative_path.to_owned(),
+                    path,
+                    pack: pack.name.clone(),
+                });
+            }
+        }
+        Err(AssetError::NotFound {
+            searched,
+            hint: "add the asset to a resource pack or point MRE_ASSET_ROOT at a complete Minecraft 1.21.1 assets root; proprietary assets are not bundled with MRE.".to_owned(),
+        })
+    }
+
+    pub fn read(&self, relative_path: &str) -> Result<Vec<u8>, AssetError> {
+        let resolved = self.resolve(relative_path)?;
+        std::fs::read(&resolved.path).map_err(|err| AssetError::AssetRead {
+            path: resolved.path,
+            reason: err.to_string(),
+        })
+    }
+}
+
+fn validate_relative_asset_path(relative_path: &str) -> Result<(), AssetError> {
+    let invalid = |reason: &str| AssetError::InvalidAssetPath {
+        path: relative_path.to_owned(),
+        reason: reason.to_owned(),
+    };
+    let path = Path::new(relative_path);
+    if path
+        .components()
+        .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
+    {
+        return Err(invalid("asset path must be relative"));
+    }
+    if relative_path.contains('\\') {
+        return Err(invalid("asset paths must use '/' separators"));
+    }
+    if relative_path.split('/').any(|segment| segment.is_empty()) {
+        return Err(invalid("empty path segments are not allowed"));
+    }
+    if relative_path
+        .split('/')
+        .any(|segment| segment == "." || segment == "..")
+    {
+        return Err(invalid("'.' and '..' segments are not allowed"));
+    }
+    for component in path.components() {
+        match component {
+            Component::Normal(_) => {}
+            Component::CurDir => return Err(invalid("'.' segments are not allowed")),
+            Component::ParentDir => return Err(invalid("'..' segments are not allowed")),
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(invalid("asset path must be relative"));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssetError {
     NotFound {
@@ -442,6 +551,14 @@ pub enum AssetError {
         reason: String,
     },
     ModelParse {
+        path: PathBuf,
+        reason: String,
+    },
+    InvalidAssetPath {
+        path: String,
+        reason: String,
+    },
+    AssetRead {
         path: PathBuf,
         reason: String,
     },
@@ -491,6 +608,16 @@ impl fmt::Display for AssetError {
                 "failed to parse model JSON {}: {reason}. Expected a Minecraft 1.21.1 block/item model shape.",
                 path.display()
             ),
+            Self::InvalidAssetPath { path, reason } => {
+                write!(f, "invalid relative asset path '{path}': {reason}")
+            }
+            Self::AssetRead { path, reason } => {
+                write!(
+                    f,
+                    "failed to read resolved asset {}: {reason}",
+                    path.display()
+                )
+            }
         }
     }
 }
@@ -731,6 +858,113 @@ mod tests {
                 assert!(!reason.is_empty());
             }
             other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    fn write_bytes(root: &Path, relative: &str, bytes: &[u8]) {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn pack_layer(name: &str, root: &Path) -> ResourcePack {
+        ResourcePack::new(name, AssetRoot::from_path(root.to_path_buf()).unwrap())
+    }
+
+    #[test]
+    fn resource_layers_last_pack_wins_and_order_is_exact() {
+        let base = make_valid_root("layers-base");
+        let override_root = make_valid_root("layers-override");
+        let relative = "assets/minecraft/models/block/stone.json";
+        write_bytes(&base, relative, b"base");
+        write_bytes(&override_root, relative, b"override");
+
+        let layers = ResourceLayers::new(vec![
+            pack_layer("base", &base),
+            pack_layer("override", &override_root),
+        ]);
+        let resolved = layers.resolve(relative).unwrap();
+        assert_eq!(resolved.relative_path, relative);
+        assert_eq!(resolved.pack, "override");
+        assert_eq!(resolved.path, override_root.join(relative));
+        assert_eq!(layers.read(relative).unwrap(), b"override".to_vec());
+
+        let reversed = ResourceLayers::new(vec![
+            pack_layer("override", &override_root),
+            pack_layer("base", &base),
+        ]);
+        assert_eq!(reversed.resolve(relative).unwrap().pack, "base");
+
+        fs::remove_dir_all(base).unwrap();
+        fs::remove_dir_all(override_root).unwrap();
+    }
+
+    #[test]
+    fn resource_layers_fall_back_when_override_lacks_asset() {
+        let base = temp_dir("layers-fallback-base");
+        let override_root = temp_dir("layers-fallback-override");
+        fs::create_dir_all(base.join("assets/minecraft")).unwrap();
+        fs::create_dir_all(override_root.join("assets/minecraft")).unwrap();
+        let relative = "assets/minecraft/textures/block/stone.png";
+        write_bytes(&base, relative, b"base-pixels");
+
+        let layers = ResourceLayers::new(vec![
+            pack_layer("base", &base),
+            pack_layer("override", &override_root),
+        ]);
+        let resolved = layers.resolve(relative).unwrap();
+        assert_eq!(resolved.pack, "base");
+        assert_eq!(layers.read(relative).unwrap(), b"base-pixels".to_vec());
+
+        fs::remove_dir_all(base).unwrap();
+        fs::remove_dir_all(override_root).unwrap();
+    }
+
+    #[test]
+    fn resource_layers_missing_asset_lists_searched_candidates() {
+        let first = temp_dir("layers-missing-first");
+        let second = temp_dir("layers-missing-second");
+        fs::create_dir_all(first.join("assets/minecraft")).unwrap();
+        fs::create_dir_all(second.join("assets/minecraft")).unwrap();
+        let layers = ResourceLayers::new(vec![
+            pack_layer("first", &first),
+            pack_layer("second", &second),
+        ]);
+
+        let err = layers
+            .resolve("assets/minecraft/textures/block/missing.png")
+            .unwrap_err();
+        match err {
+            AssetError::NotFound { searched, hint } => {
+                assert_eq!(searched.len(), 2);
+                assert!(searched[0].contains("layers-missing-second"));
+                assert!(searched[1].contains("layers-missing-first"));
+                assert!(hint.contains("resource pack") || hint.contains("MRE_ASSET_ROOT"));
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+
+        fs::remove_dir_all(first).unwrap();
+        fs::remove_dir_all(second).unwrap();
+    }
+
+    #[test]
+    fn resource_layers_reject_invalid_asset_paths() {
+        let layers = ResourceLayers::default();
+        for bad in [
+            "../secret",
+            "/absolute",
+            "assets//minecraft",
+            "assets/./minecraft",
+            "assets\\minecraft",
+        ] {
+            match layers.resolve(bad) {
+                Err(AssetError::InvalidAssetPath { path, reason }) => {
+                    assert_eq!(path, bad);
+                    assert!(!reason.is_empty());
+                }
+                other => panic!("unexpected result for {bad}: {other:?}"),
+            }
         }
     }
 }
