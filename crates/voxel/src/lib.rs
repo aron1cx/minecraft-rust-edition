@@ -1,11 +1,13 @@
 //! Voxel data structures and meshing contracts.
 
 pub mod behavior;
+pub mod items;
 pub mod mesh;
 pub mod registry;
 pub mod state;
 
 pub use behavior::{BehaviorError, BehaviorRegistry, BlockBehavior, HarvestTool};
+pub use items::{ItemId, ItemRegistry};
 pub use mesh::{Mesh, Vertex, unit_cube};
 pub use registry::{BlockDefinition, BlockRegistry, REGISTRY_VERSION_1_21_1, RegistryError};
 pub use state::{BlockState, PropertyDefinition, StateError, StateId, StateRegistry};
