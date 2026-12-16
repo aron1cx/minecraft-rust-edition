@@ -123,7 +123,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 - [x] Block states (properties such as facing, half, age, waterlogged).
 - [x] Block behavior hooks (hardness, harvest tool, light emission/absorption, collision shape key).
 - [x] Item IDs and the block↔item mapping for placement.
-- [ ] Registry/state serialization with version tags.
+- [x] Registry/state serialization with version tags.
 
 **Technical considerations:** Prefer proven data-generation from the reference version over hand-maintained tables; every generated table needs provenance and a reproducibility test. Compact storage only after correctness.
 

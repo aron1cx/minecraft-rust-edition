@@ -61,6 +61,32 @@ impl BlockRegistry {
         &self.version
     }
 
+    /// Definitions in ascending ID order.
+    pub fn definitions(&self) -> impl Iterator<Item = BlockDefinition> + '_ {
+        self.by_id.iter().map(|(&id, name)| BlockDefinition {
+            id: BlockId(id),
+            name: name.clone(),
+        })
+    }
+
+    pub fn from_entries(version: &str, entries: &[(BlockId, &str)]) -> Result<Self, RegistryError> {
+        if version != REGISTRY_VERSION_1_21_1 {
+            return Err(RegistryError::UnsupportedVersion {
+                expected: REGISTRY_VERSION_1_21_1,
+                found: version.to_owned(),
+            });
+        }
+        let mut registry = Self {
+            version: version.to_owned(),
+            by_id: BTreeMap::new(),
+            by_name: BTreeMap::new(),
+        };
+        for &(id, name) in entries {
+            registry.insert(id, name)?;
+        }
+        Ok(registry)
+    }
+
     pub fn definition_by_name(&self, name: &str) -> Option<BlockDefinition> {
         self.by_name.get(name).map(|&id| BlockDefinition {
             id,
