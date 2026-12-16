@@ -121,7 +121,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 - [x] Block registry with stable names and versioned numeric IDs.
 - [x] Block states (properties such as facing, half, age, waterlogged).
-- [ ] Block behavior hooks (hardness, harvest tool, light emission/absorption, collision shape key).
+- [x] Block behavior hooks (hardness, harvest tool, light emission/absorption, collision shape key).
 - [ ] Item IDs and the block↔item mapping for placement.
 - [ ] Registry/state serialization with version tags.
 
