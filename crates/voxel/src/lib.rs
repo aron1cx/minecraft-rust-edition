@@ -2,9 +2,11 @@
 
 pub mod mesh;
 pub mod registry;
+pub mod state;
 
 pub use mesh::{Mesh, Vertex, unit_cube};
 pub use registry::{BlockDefinition, BlockRegistry, REGISTRY_VERSION_1_21_1, RegistryError};
+pub use state::{BlockState, PropertyDefinition, StateError, StateId, StateRegistry};
 
 use std::fmt;
 

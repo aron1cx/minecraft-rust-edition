@@ -51,6 +51,9 @@ impl BlockRegistry {
         registry.insert(BlockId(1), "minecraft:stone")?;
         registry.insert(BlockId(2), "minecraft:dirt")?;
         registry.insert(BlockId(3), "minecraft:grass_block")?;
+        registry.insert(BlockId(4), "minecraft:ladder")?;
+        registry.insert(BlockId(5), "minecraft:oak_stairs")?;
+        registry.insert(BlockId(6), "minecraft:wheat")?;
         Ok(registry)
     }
 
@@ -123,6 +126,9 @@ mod tests {
             (1, "minecraft:stone"),
             (2, "minecraft:dirt"),
             (3, "minecraft:grass_block"),
+            (4, "minecraft:ladder"),
+            (5, "minecraft:oak_stairs"),
+            (6, "minecraft:wheat"),
         ] {
             assert_eq!(registry.definition_by_name(name).unwrap().id(), BlockId(id));
             assert_eq!(registry.definition_by_id(BlockId(id)).unwrap().name(), name);
@@ -148,7 +154,7 @@ mod tests {
             Err(RegistryError::DuplicateId(BlockId(1)))
         );
         assert_eq!(
-            registry.insert(BlockId(4), "minecraft:stone"),
+            registry.insert(BlockId(7), "minecraft:stone"),
             Err(RegistryError::DuplicateName("minecraft:stone".to_owned()))
         );
     }
