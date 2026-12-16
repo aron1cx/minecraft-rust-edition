@@ -1,8 +1,10 @@
 //! Voxel data structures and meshing contracts.
 
 pub mod mesh;
+pub mod registry;
 
 pub use mesh::{Mesh, Vertex, unit_cube};
+pub use registry::{BlockDefinition, BlockRegistry, REGISTRY_VERSION_1_21_1, RegistryError};
 
 use std::fmt;
 

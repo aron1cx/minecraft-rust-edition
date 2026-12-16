@@ -119,7 +119,7 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 **Objective:** Faithful 1.21.1 block/block-state representation with deterministic IDs.
 
-- [ ] Block registry with stable names and versioned numeric IDs.
+- [x] Block registry with stable names and versioned numeric IDs.
 - [ ] Block states (properties such as facing, half, age, waterlogged).
 - [ ] Block behavior hooks (hardness, harvest tool, light emission/absorption, collision shape key).
 - [ ] Item IDs and the block↔item mapping for placement.
