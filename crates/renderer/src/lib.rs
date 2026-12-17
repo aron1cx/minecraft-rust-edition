@@ -429,7 +429,7 @@ fn create_mesh_buffers(
 }
 
 fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRS: [wgpu::VertexAttribute; 2] = [
+    const ATTRS: [wgpu::VertexAttribute; 4] = [
         wgpu::VertexAttribute {
             offset: 0,
             shader_location: 0,
@@ -440,9 +440,19 @@ fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
             shader_location: 1,
             format: wgpu::VertexFormat::Float32x3,
         },
+        wgpu::VertexAttribute {
+            offset: 24,
+            shader_location: 2,
+            format: wgpu::VertexFormat::Float32x2,
+        },
+        wgpu::VertexAttribute {
+            offset: 32,
+            shader_location: 3,
+            format: wgpu::VertexFormat::Float32,
+        },
     ];
     wgpu::VertexBufferLayout {
-        array_stride: 24,
+        array_stride: 36,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &ATTRS,
     }
@@ -470,11 +480,15 @@ struct Camera {
 struct VsIn {
     @location(0) position: vec3<f32>,
     @location(1) color: vec3<f32>,
+    @location(2) light: vec2<f32>,
+    @location(3) ao: f32,
 };
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) color: vec3<f32>,
+    @location(1) light: vec2<f32>,
+    @location(2) ao: f32,
 };
 
 @vertex
@@ -482,12 +496,19 @@ fn vs_main(in: VsIn) -> VsOut {
     var out: VsOut;
     out.pos = camera.vp * vec4<f32>(in.position, 1.0);
     out.color = in.color;
+    out.light = in.light;
+    out.ao = in.ao;
     return out;
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(in.color, 1.0);
+    // Simple deterministic lighting: sky/block combine and modulate color.
+    let sky = clamp(in.light.x, 0.0, 1.0);
+    let block = clamp(in.light.y, 0.0, 1.0);
+    let light = max(sky * 0.9, block);
+    let shade = clamp((0.2 + 0.8 * light) * clamp(in.ao, 0.0, 1.0), 0.0, 1.0);
+    return vec4<f32>(in.color * shade, 1.0);
 }
 "#;
 #[cfg(test)]
@@ -503,9 +524,11 @@ mod tests {
     #[test]
     fn vertex_layout_matches_voxel_mesh() {
         let layout = vertex_layout();
-        assert_eq!(layout.array_stride, 24);
-        assert_eq!(layout.attributes.len(), 2);
+        assert_eq!(layout.array_stride, 36);
+        assert_eq!(layout.attributes.len(), 4);
         assert_eq!(layout.attributes[0].offset, 0);
         assert_eq!(layout.attributes[1].offset, 12);
+        assert_eq!(layout.attributes[2].offset, 24);
+        assert_eq!(layout.attributes[3].offset, 32);
     }
 }

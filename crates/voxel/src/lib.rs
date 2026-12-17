@@ -13,7 +13,10 @@ pub use behavior::{BehaviorError, BehaviorRegistry, BlockBehavior, HarvestTool};
 pub use chunk::{ChunkSection, ChunkStorage};
 pub use items::{ItemId, ItemRegistry};
 pub use mesh::{Mesh, Vertex, unit_cube};
-pub use meshing::{ChunkNeighbors, mesh_chunk_greedy, mesh_chunk_naive};
+pub use meshing::{
+    ChunkLightView, ChunkNeighbors, mesh_chunk_greedy, mesh_chunk_greedy_lit, mesh_chunk_naive,
+    mesh_chunk_naive_lit,
+};
 pub use registry::{BlockDefinition, BlockRegistry, REGISTRY_VERSION_1_21_1, RegistryError};
 pub use serialization::{SerializationError, VersionedRegistry, VersionedState};
 pub use state::{BlockState, PropertyDefinition, StateError, StateId, StateRegistry};

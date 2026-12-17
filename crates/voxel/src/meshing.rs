@@ -9,6 +9,37 @@ pub struct ChunkNeighbors<'a> {
     pub pos_z: Option<&'a ChunkBlocks>,
 }
 
+/// Optional per-chunk light data (sky/block), indexed as y*z*x within chunk dims.
+#[derive(Debug, Clone, Copy)]
+pub struct ChunkLightView<'a> {
+    pub sky: &'a [u8],
+    pub block: &'a [u8],
+}
+
+impl<'a> ChunkLightView<'a> {
+    #[inline]
+    fn idx(x: usize, y: usize, z: usize) -> usize {
+        (y * CHUNK_DEPTH + z) * CHUNK_WIDTH + x
+    }
+
+    fn get(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
+        if x < 0
+            || y < 0
+            || z < 0
+            || x >= CHUNK_WIDTH as i32
+            || y >= CHUNK_HEIGHT as i32
+            || z >= CHUNK_DEPTH as i32
+        {
+            return (15, 0);
+        }
+        let i = Self::idx(x as usize, y as usize, z as usize);
+        (
+            self.sky.get(i).copied().unwrap_or(15),
+            self.block.get(i).copied().unwrap_or(0),
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Face {
     normal: [i32; 3],
@@ -59,6 +90,76 @@ fn color_for(block: BlockId, face_color: [u8; 3]) -> [f32; 3] {
     ]
 }
 
+fn sample_light(light: Option<ChunkLightView<'_>>, x: i32, y: i32, z: i32) -> [f32; 2] {
+    let (sky, block) = light.map(|l| l.get(x, y, z)).unwrap_or((15, 0));
+    [sky as f32 / 15.0, block as f32 / 15.0]
+}
+
+fn is_opaque_at(
+    chunk: &ChunkBlocks,
+    neighbors: &ChunkNeighbors<'_>,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> bool {
+    !get_block(chunk, neighbors, x, y, z).is_air()
+}
+
+fn vertex_ao(side1: bool, side2: bool, corner: bool) -> f32 {
+    // Classic voxel AO: 0..3 occluded neighbors.
+    let occ = if side1 && side2 {
+        3
+    } else {
+        (side1 as u8 + side2 as u8 + corner as u8) as i32
+    };
+    (3 - occ) as f32 / 3.0
+}
+
+fn face_ao(
+    chunk: &ChunkBlocks,
+    neighbors: &ChunkNeighbors<'_>,
+    x: i32,
+    y: i32,
+    z: i32,
+    face: &Face,
+) -> [f32; 4] {
+    // Compute AO per face vertex using neighbor blocks around the face.
+    // For simplicity use normal-adjacent plane sampling.
+    let n = face.normal;
+    // Tangent axes for the face's quad corners in the vertex order.
+    let mut out = [1.0; 4];
+    for (i, v) in face.verts.iter().enumerate() {
+        // Vertex position relative to block min corner gives which side on the face plane.
+        let sx = if v[0] == 0 { -1 } else { 1 };
+        let sy = if v[1] == 0 { -1 } else { 1 };
+        let sz = if v[2] == 0 { -1 } else { 1 };
+        let (side1, side2, corner) = if n[0] != 0 {
+            let bx = x + n[0];
+            (
+                is_opaque_at(chunk, neighbors, bx, y + sy, z),
+                is_opaque_at(chunk, neighbors, bx, y, z + sz),
+                is_opaque_at(chunk, neighbors, bx, y + sy, z + sz),
+            )
+        } else if n[1] != 0 {
+            let by = y + n[1];
+            (
+                is_opaque_at(chunk, neighbors, x + sx, by, z),
+                is_opaque_at(chunk, neighbors, x, by, z + sz),
+                is_opaque_at(chunk, neighbors, x + sx, by, z + sz),
+            )
+        } else {
+            let bz = z + n[2];
+            (
+                is_opaque_at(chunk, neighbors, x + sx, y, bz),
+                is_opaque_at(chunk, neighbors, x, y + sy, bz),
+                is_opaque_at(chunk, neighbors, x + sx, y + sy, bz),
+            )
+        };
+        out[i] = vertex_ao(side1, side2, corner);
+    }
+    out
+}
+
 fn get_block(
     chunk: &ChunkBlocks,
     neighbors: &ChunkNeighbors<'_>,
@@ -100,6 +201,14 @@ fn get_block(
 }
 
 pub fn mesh_chunk_naive(chunk: &ChunkBlocks, neighbors: &ChunkNeighbors<'_>) -> Mesh {
+    mesh_chunk_naive_lit(chunk, neighbors, None)
+}
+
+pub fn mesh_chunk_naive_lit(
+    chunk: &ChunkBlocks,
+    neighbors: &ChunkNeighbors<'_>,
+    light: Option<ChunkLightView<'_>>,
+) -> Mesh {
     let mut vertices: Vec<Vertex> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     for y in 0..CHUNK_HEIGHT as i32 {
@@ -118,10 +227,14 @@ pub fn mesh_chunk_naive(chunk: &ChunkBlocks, neighbors: &ChunkNeighbors<'_>) -> 
                     }
                     let base = vertices.len() as u32;
                     let col = color_for(block, face.color);
-                    for v in &face.verts {
-                        vertices.push(Vertex::new(
+                    let face_light = sample_light(light, nx, ny, nz);
+                    let aos = face_ao(chunk, neighbors, x, y, z, face);
+                    for (vi, v) in face.verts.iter().enumerate() {
+                        vertices.push(Vertex::with_light_ao(
                             [(x + v[0]) as f32, (y + v[1]) as f32, (z + v[2]) as f32],
                             col,
+                            face_light,
+                            aos[vi],
                         ));
                     }
                     indices.extend_from_slice(&[
@@ -140,6 +253,14 @@ pub fn mesh_chunk_naive(chunk: &ChunkBlocks, neighbors: &ChunkNeighbors<'_>) -> 
 }
 
 pub fn mesh_chunk_greedy(chunk: &ChunkBlocks, neighbors: &ChunkNeighbors<'_>) -> Mesh {
+    mesh_chunk_greedy_lit(chunk, neighbors, None)
+}
+
+pub fn mesh_chunk_greedy_lit(
+    chunk: &ChunkBlocks,
+    neighbors: &ChunkNeighbors<'_>,
+    light: Option<ChunkLightView<'_>>,
+) -> Mesh {
     let mut vertices: Vec<Vertex> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     for axis in 0..3usize {
@@ -196,6 +317,9 @@ pub fn mesh_chunk_greedy(chunk: &ChunkBlocks, neighbors: &ChunkNeighbors<'_>) ->
                             height += 1;
                         }
                         emit_greedy_quad(
+                            chunk,
+                            neighbors,
+                            light,
                             &mut vertices,
                             &mut indices,
                             GreedyQuad {
@@ -250,7 +374,14 @@ struct GreedyQuad {
     block: BlockId,
 }
 
-fn emit_greedy_quad(vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>, q: GreedyQuad) {
+fn emit_greedy_quad(
+    chunk: &ChunkBlocks,
+    neighbors: &ChunkNeighbors<'_>,
+    light: Option<ChunkLightView<'_>>,
+    vertices: &mut Vec<Vertex>,
+    indices: &mut Vec<u32>,
+    q: GreedyQuad,
+) {
     let mut base = [0.0f32; 3];
     base[q.axis] = if q.dir > 0 {
         (q.layer + 1) as f32
@@ -278,8 +409,19 @@ fn emit_greedy_quad(vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>, q: Greed
     } else {
         [p0, p1, p2, p3]
     };
+
+    // Sample light from the air cell the face points into (representative for merged quad).
+    let mut sample = [0i32; 3];
+    sample[q.axis] = q.layer + q.dir;
+    sample[q.u_axis] = q.u;
+    sample[q.v_axis] = q.v;
+    let face_light = sample_light(light, sample[0], sample[1], sample[2]);
+
+    // Baseline: per-vertex AO is computed in naive meshing; greedy keeps AO=1.0
+    // to avoid incorrect corner mapping on merged quads (follow-up fidelity work).
+    let _ = (chunk, neighbors);
     for p in verts {
-        vertices.push(Vertex::new(p, color));
+        vertices.push(Vertex::with_light_ao(p, color, face_light, 1.0));
     }
     indices.extend_from_slice(&[start, start + 1, start + 2, start, start + 2, start + 3]);
 }
@@ -419,5 +561,56 @@ mod tests {
         let nn = mesh_chunk_naive(&c2, &n);
         assert_eq!(greedy_total_quad_area(&gn), visible_faces(&c2, &n) as i32);
         assert_eq!(nn.indices.len() / 6, 6);
+    }
+
+    #[test]
+    fn lit_meshing_samples_neighbor_light_and_ao() {
+        let mut c = ChunkBlocks::new();
+        c.set(1, 1, 1, BlockId(1)).unwrap();
+        // add occluder to create AO on one corner of top face
+        c.set(0, 2, 1, BlockId(2)).unwrap();
+        let n_cells = CHUNK_WIDTH * CHUNK_HEIGHT * CHUNK_DEPTH;
+        let mut sky = vec![15u8; n_cells];
+        let block = vec![0u8; n_cells];
+        // darken cell above top face (neighbor in +Y)
+        let idx = (2 * CHUNK_DEPTH + 1) * CHUNK_WIDTH + 1;
+        sky[idx] = 3;
+        let m = mesh_chunk_naive_lit(
+            &c,
+            &ChunkNeighbors::default(),
+            Some(ChunkLightView {
+                sky: &sky,
+                block: &block,
+            }),
+        );
+        let dark_top = m
+            .vertices
+            .iter()
+            .filter(|v| {
+                (v.position[1] - 2.0).abs() < 0.001
+                    && v.position[0] >= 1.0
+                    && v.position[0] <= 2.0
+                    && v.position[2] >= 1.0
+                    && v.position[2] <= 2.0
+                    && (v.light[0] - 0.2).abs() < 0.001
+            })
+            .count();
+        let ao_top = m
+            .vertices
+            .iter()
+            .filter(|v| {
+                (v.position[1] - 2.0).abs() < 0.001
+                    && v.position[0] >= 1.0
+                    && v.position[0] <= 2.0
+                    && v.position[2] >= 1.0
+                    && v.position[2] <= 2.0
+                    && v.ao < 1.0
+            })
+            .count();
+        assert!(
+            dark_top >= 4,
+            "expected top face vertices to sample dark light"
+        );
+        assert!(ao_top >= 1, "expected occluder to reduce AO on top face");
     }
 }
