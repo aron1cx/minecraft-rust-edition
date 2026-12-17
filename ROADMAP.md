@@ -200,11 +200,11 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 **Objective:** Async chunk loading/generation and versioned world storage.
 
-- [ ] Chunk lifecycle states (unloaded, queued, generating, generated, meshed, unloadable).
-- [ ] Worker-based generation and meshing queue with backpressure.
-- [ ] Radius-based streaming around the player with distance tiers.
-- [ ] Versioned region/anvil-compatible storage adapter design.
-- [ ] Dirty-chunk save scheduling and atomic writes.
+- [x] Chunk lifecycle states (unloaded, queued, generating, generated, meshed, unloadable).
+- [x] Worker-based generation and meshing queue with backpressure.
+- [x] Radius-based streaming around the player with distance tiers.
+- [x] Versioned region/anvil-compatible storage adapter design.
+- [x] Dirty-chunk save scheduling and atomic writes.
 
 **Technical considerations:** Never hold GPU resources in world storage. Persistence format must be versioned before being called stable. Preserve user changes on load failure.
 
@@ -580,5 +580,6 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 ## Execution order
 
 Work strictly by dependency: Phase 0 в†’ 1 в†’ 2/4 (parallel contracts) в†’ 3/5 в†’ 6/7/8 в†’ 9/11 в†’ 10/12/13 в†’ 14/15/16 в†’ 17/18/19 в†’ 20/21/22/23 в†’ 24/25 в†’ 26. Within each phase, complete the lowest unfinished task first, verify it, update this file, commit and push, then continue.
+
 
 

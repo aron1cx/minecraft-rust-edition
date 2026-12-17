@@ -1,11 +1,16 @@
 ﻿//! World/chunk storage and lifecycle contracts.
 
+pub mod persistence;
 pub mod worldgen;
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 pub use core::ChunkPos;
+pub use persistence::{
+    CHUNK_FILE_MAGIC, CHUNK_FILE_VERSION, ChunkRecord, PersistenceError, chunk_path, load_chunk,
+    load_chunk_into_world, save_chunk_atomic,
+};
 use voxel::{
     BlockId, ChunkBlocks, ChunkNeighbors, Mesh, VoxelError, mesh_chunk_greedy, mesh_chunk_naive,
 };
@@ -61,11 +66,24 @@ struct MeshCacheKey {
     greedy: bool,
 }
 
+/// Chunk lifecycle state (authoritative server-side scheduling state).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChunkState {
+    Unloaded,
+    Queued,
+    Generating,
+    Generated,
+    Meshed,
+    Unloadable,
+}
+
 /// Minimal in-memory world store (authoritative CPU data; no rendering state).
 #[derive(Debug, Default)]
 pub struct World {
     chunks: BTreeMap<(i32, i32), ChunkBlocks>,
     mesh_cache: BTreeMap<(i32, i32), MeshCacheEntry>,
+    states: BTreeMap<(i32, i32), ChunkState>,
+    dirty: BTreeMap<(i32, i32), bool>,
 }
 
 impl World {
@@ -82,6 +100,8 @@ impl World {
             return Err(WorldError::ChunkAlreadyLoaded(pos));
         }
         self.chunks.insert((pos.x, pos.z), chunk);
+        self.states.insert((pos.x, pos.z), ChunkState::Generated);
+        self.dirty.entry((pos.x, pos.z)).or_insert(false);
         Ok(())
     }
 
@@ -95,6 +115,8 @@ impl World {
             .map(|_| ())
             .ok_or(WorldError::ChunkNotLoaded(pos))?;
         self.mesh_cache.remove(&(pos.x, pos.z));
+        self.states.insert((pos.x, pos.z), ChunkState::Unloaded);
+        self.dirty.remove(&(pos.x, pos.z));
         Ok(())
     }
 
@@ -120,6 +142,8 @@ impl World {
             .ok_or(WorldError::ChunkNotLoaded(pos))?;
         chunk.set(x, y, z, block)?;
         self.mesh_cache.remove(&(pos.x, pos.z));
+        self.dirty.insert((pos.x, pos.z), true);
+        self.states.insert((pos.x, pos.z), ChunkState::Generated);
         for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
             self.mesh_cache.remove(&(pos.x + dx, pos.z + dz));
         }
@@ -128,6 +152,40 @@ impl World {
 
     pub fn chunk(&self, pos: ChunkPos) -> Option<&ChunkBlocks> {
         self.chunks.get(&(pos.x, pos.z))
+    }
+
+    pub fn chunk_state(&self, pos: ChunkPos) -> ChunkState {
+        self.states
+            .get(&(pos.x, pos.z))
+            .copied()
+            .unwrap_or(ChunkState::Unloaded)
+    }
+
+    pub fn set_chunk_state(&mut self, pos: ChunkPos, state: ChunkState) {
+        self.states.insert((pos.x, pos.z), state);
+    }
+
+    pub fn is_dirty(&self, pos: ChunkPos) -> bool {
+        self.dirty.get(&(pos.x, pos.z)).copied().unwrap_or(false)
+    }
+
+    pub fn mark_clean(&mut self, pos: ChunkPos) {
+        if self.chunks.contains_key(&(pos.x, pos.z)) {
+            self.dirty.insert((pos.x, pos.z), false);
+        }
+    }
+
+    pub fn dirty_chunks(&self) -> Vec<ChunkPos> {
+        self.dirty
+            .iter()
+            .filter_map(|((x, z), dirty)| {
+                if *dirty {
+                    Some(ChunkPos { x: *x, z: *z })
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     fn neighbor_version(&self, x: i32, z: i32) -> u64 {
@@ -174,6 +232,7 @@ impl World {
                 mesh: mesh.clone(),
             },
         );
+        self.states.insert((pos.x, pos.z), ChunkState::Meshed);
         Ok(mesh)
     }
 }
@@ -245,5 +304,23 @@ mod tests {
         let m2 = world.mesh_chunk(a, false).unwrap();
         assert_ne!(m1.indices.len(), m2.indices.len());
         assert_eq!(m2.indices.len(), m1.indices.len() - 6);
+    }
+
+    #[test]
+    fn chunk_lifecycle_and_dirty_tracking() {
+        let mut world = World::new();
+        let pos = ChunkPos { x: 2, z: 5 };
+        assert_eq!(world.chunk_state(pos), ChunkState::Unloaded);
+        world.set_chunk_state(pos, ChunkState::Queued);
+        assert_eq!(world.chunk_state(pos), ChunkState::Queued);
+        world.load_chunk(pos).unwrap();
+        assert_eq!(world.chunk_state(pos), ChunkState::Generated);
+        assert!(!world.is_dirty(pos));
+        world.set_block(pos, 0, 0, 0, BlockId(1)).unwrap();
+        assert!(world.is_dirty(pos));
+        let _ = world.mesh_chunk(pos, false).unwrap();
+        assert_eq!(world.chunk_state(pos), ChunkState::Meshed);
+        world.mark_clean(pos);
+        assert!(!world.is_dirty(pos));
     }
 }
