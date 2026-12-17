@@ -256,7 +256,9 @@ dependencies = [
  "renderer",
  "tracing",
  "tracing-subscriber",
+ "voxel",
  "winit",
+ "world",
 ]
 
 [[package]]
