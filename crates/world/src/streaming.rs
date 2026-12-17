@@ -1,4 +1,4 @@
-﻿use core::ChunkPos;
+use core::ChunkPos;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -117,7 +117,11 @@ pub fn plan_streaming(
             }
             let d2 = distance_sq(player, pos);
             if let Some(tier) = tier_for_distance_sq(d2, cfg) {
-                out.push(ChunkLoadRequest { pos, tier, distance_sq: d2 });
+                out.push(ChunkLoadRequest {
+                    pos,
+                    tier,
+                    distance_sq: d2,
+                });
             }
         }
     }
@@ -139,8 +143,14 @@ mod tests {
         };
         assert!(q.enqueue(r1));
         assert!(!q.enqueue(r1)); // dedupe
-        assert!(q.enqueue(ChunkLoadRequest { pos: ChunkPos { x: 1, z: 0 }, ..r1 }));
-        assert!(!q.enqueue(ChunkLoadRequest { pos: ChunkPos { x: 2, z: 0 }, ..r1 })); // backpressure
+        assert!(q.enqueue(ChunkLoadRequest {
+            pos: ChunkPos { x: 1, z: 0 },
+            ..r1
+        }));
+        assert!(!q.enqueue(ChunkLoadRequest {
+            pos: ChunkPos { x: 2, z: 0 },
+            ..r1
+        })); // backpressure
         assert_eq!(q.len(), 2);
         assert_eq!(q.pop_front().unwrap().pos, ChunkPos { x: 0, z: 0 });
         assert_eq!(q.len(), 1);

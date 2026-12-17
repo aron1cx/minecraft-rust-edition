@@ -1,15 +1,21 @@
 ﻿//! World/chunk storage and lifecycle contracts.
 
+pub mod lighting;
 pub mod persistence;
+pub mod streaming;
 pub mod worldgen;
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 pub use core::ChunkPos;
+pub use lighting::{ChunkLight, MAX_LIGHT, compute_light};
 pub use persistence::{
     CHUNK_FILE_MAGIC, CHUNK_FILE_VERSION, ChunkRecord, PersistenceError, chunk_path, load_chunk,
-    load_chunk_into_world, save_chunk_atomic,
+    load_chunk_into_world, save_chunk_atomic, save_dirty_chunks,
+};
+pub use streaming::{
+    ChunkDistanceTier, ChunkLoadRequest, ChunkWorkQueue, StreamConfig, plan_streaming,
 };
 use voxel::{
     BlockId, ChunkBlocks, ChunkNeighbors, Mesh, VoxelError, mesh_chunk_greedy, mesh_chunk_naive,
