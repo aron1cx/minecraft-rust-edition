@@ -259,6 +259,14 @@ impl Renderer {
         self.camera
     }
 
+    pub fn set_mesh(&mut self, mesh: &Mesh) {
+        let (vertex_buffer, index_buffer, index_count) =
+            create_mesh_buffers(&self.device, &self.queue, mesh);
+        self.vertex_buffer = vertex_buffer;
+        self.index_buffer = index_buffer;
+        self.index_count = index_count;
+    }
+
     fn write_camera(&self) {
         let vp = self.camera.view_projection_matrix();
         let bytes = bytemuck_matrix(&vp);

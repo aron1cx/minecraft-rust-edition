@@ -18,7 +18,8 @@ pub use streaming::{
     ChunkDistanceTier, ChunkLoadRequest, ChunkWorkQueue, StreamConfig, plan_streaming,
 };
 use voxel::{
-    BlockId, ChunkBlocks, ChunkNeighbors, Mesh, VoxelError, mesh_chunk_greedy, mesh_chunk_naive,
+    BlockId, ChunkBlocks, ChunkLightView, ChunkNeighbors, Mesh, VoxelError, mesh_chunk_greedy_lit,
+    mesh_chunk_naive_lit,
 };
 pub use worldgen::{Biome, WorldGenConfig, WorldGenerator};
 
@@ -226,10 +227,15 @@ impl World {
             pos_z: self.chunks.get(&(pos.x, pos.z + 1)),
         };
         let chunk = self.chunks.get(&(pos.x, pos.z)).unwrap();
+        let light = compute_light(chunk);
+        let light_view = ChunkLightView {
+            sky: &light.sky,
+            block: &light.block,
+        };
         let mesh = if greedy {
-            mesh_chunk_greedy(chunk, &neighbors)
+            mesh_chunk_greedy_lit(chunk, &neighbors, Some(light_view))
         } else {
-            mesh_chunk_naive(chunk, &neighbors)
+            mesh_chunk_naive_lit(chunk, &neighbors, Some(light_view))
         };
         self.mesh_cache.insert(
             (pos.x, pos.z),
