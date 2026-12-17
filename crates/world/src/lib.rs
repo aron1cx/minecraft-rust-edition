@@ -1,4 +1,6 @@
-//! World/chunk storage and lifecycle contracts.
+﻿//! World/chunk storage and lifecycle contracts.
+
+pub mod worldgen;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -7,6 +9,7 @@ pub use core::ChunkPos;
 use voxel::{
     BlockId, ChunkBlocks, ChunkNeighbors, Mesh, VoxelError, mesh_chunk_greedy, mesh_chunk_naive,
 };
+pub use worldgen::{Biome, WorldGenConfig, WorldGenerator};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorldError {
@@ -71,10 +74,14 @@ impl World {
     }
 
     pub fn load_chunk(&mut self, pos: ChunkPos) -> Result<(), WorldError> {
+        self.insert_chunk(pos, ChunkBlocks::new())
+    }
+
+    pub fn insert_chunk(&mut self, pos: ChunkPos, chunk: ChunkBlocks) -> Result<(), WorldError> {
         if self.chunks.contains_key(&(pos.x, pos.z)) {
             return Err(WorldError::ChunkAlreadyLoaded(pos));
         }
-        self.chunks.insert((pos.x, pos.z), ChunkBlocks::new());
+        self.chunks.insert((pos.x, pos.z), chunk);
         Ok(())
     }
 

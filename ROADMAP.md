@@ -179,10 +179,10 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 
 **Objective:** Deterministic generation matching 1.21.1 terrain, biomes and features.
 
-- [ ] Seeded deterministic noise pipeline with versioned parameters.
-- [ ] Terrain density and biome placement for the reference version.
-- [ ] Caves, ore distribution and karst/noise caves.
-- [ ] Vegetation, structures placement and spawn biomes.
+- [x] Seeded deterministic noise pipeline with versioned parameters.
+- [x] Terrain density and biome placement for the reference version.
+- [x] Caves, ore distribution and karst/noise caves.
+- [x] Vegetation, structures placement and spawn biomes.
 - [ ] Dimension-specific generators (overworld, nether, end) with matching 1.21.1 behavior.
 - [ ] Generation fixtures captured from a legitimate reference installation.
 
@@ -580,4 +580,5 @@ The workspace builds and renders a colored triangle. Verified on the current tre
 ## Execution order
 
 Work strictly by dependency: Phase 0 в†’ 1 в†’ 2/4 (parallel contracts) в†’ 3/5 в†’ 6/7/8 в†’ 9/11 в†’ 10/12/13 в†’ 14/15/16 в†’ 17/18/19 в†’ 20/21/22/23 в†’ 24/25 в†’ 26. Within each phase, complete the lowest unfinished task first, verify it, update this file, commit and push, then continue.
+
 
