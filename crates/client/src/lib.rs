@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use core::{EngineError, FixedStepLoop, TICK_DT_SECONDS, Tick};
+use core::{ChunkPos, EngineError, FixedStepLoop, TICK_DT_SECONDS, Tick};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -12,6 +12,8 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
 use renderer::{Camera, EYE_HEIGHT, Renderer, lerp_camera};
+use voxel::{CHUNK_DEPTH, CHUNK_WIDTH, Mesh, Vertex};
+use world::{World, WorldGenConfig, WorldGenerator};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
@@ -105,7 +107,9 @@ struct CameraController {
 impl CameraController {
     fn new(aspect: f32) -> Self {
         let mut cam = Camera::new(aspect);
-        cam.position = [0.0, EYE_HEIGHT, 2.0];
+        cam.position = [8.0, 90.0, 24.0];
+        cam.yaw_radians = -1.57;
+        cam.pitch_radians = -0.35;
         cam.clamp_pitch();
         cam.clamp_fov();
         Self {
@@ -113,7 +117,7 @@ impl CameraController {
             next: cam,
             walk_time: 0.0,
             bob_amount: 0.0,
-            smoothed_eye_y: EYE_HEIGHT,
+            smoothed_eye_y: cam.position[1],
         }
     }
 
@@ -262,7 +266,18 @@ impl ApplicationHandler for App {
 
         let timing_enabled = std::env::var_os("MRE_FRAME_TIMING").is_some();
         match pollster::block_on(Renderer::new_with_timing(window.clone(), timing_enabled)) {
-            Ok(renderer) => {
+            Ok(mut renderer) => {
+                match build_world_mesh(1) {
+                    Ok(mesh) => {
+                        renderer.set_mesh(&mesh);
+                        info!(chunks = 9, "loaded world mesh");
+                    }
+                    Err(err) => {
+                        error!("failed to build world mesh: {err:#}");
+                        event_loop.exit();
+                        return;
+                    }
+                }
                 info!(timing_enabled, "renderer initialized");
                 self.controller = Some(CameraController::new(1280.0 / 720.0));
                 self.last_frame = Some(Instant::now());
@@ -418,6 +433,58 @@ fn simulate_elapsed(
     Ok(())
 }
 
+fn build_world_mesh(radius_chunks: i32) -> Result<Mesh> {
+    let mut world = World::new();
+    let generator = WorldGenerator::new(WorldGenConfig::new(1));
+    for z in -radius_chunks..=radius_chunks {
+        for x in -radius_chunks..=radius_chunks {
+            let pos = ChunkPos { x, z };
+            let chunk = generator.generate_chunk(pos);
+            world
+                .insert_chunk(pos, chunk)
+                .context("failed to insert generated chunk")?;
+        }
+    }
+
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for z in -radius_chunks..=radius_chunks {
+        for x in -radius_chunks..=radius_chunks {
+            let pos = ChunkPos { x, z };
+            let mesh = world
+                .mesh_chunk(pos, false)
+                .context("failed to mesh generated chunk")?;
+            append_mesh(
+                &mut vertices,
+                &mut indices,
+                &mesh,
+                [
+                    (x * CHUNK_WIDTH as i32) as f32,
+                    0.0,
+                    (z * CHUNK_DEPTH as i32) as f32,
+                ],
+            );
+        }
+    }
+    Ok(Mesh::new(vertices, indices))
+}
+
+fn append_mesh(
+    dst_vertices: &mut Vec<Vertex>,
+    dst_indices: &mut Vec<u32>,
+    mesh: &Mesh,
+    offset: [f32; 3],
+) {
+    let base = dst_vertices.len() as u32;
+    dst_vertices.extend(mesh.vertices.iter().copied().map(|mut v| {
+        v.position[0] += offset[0];
+        v.position[1] += offset[1];
+        v.position[2] += offset[2];
+        v
+    }));
+    dst_indices.extend(mesh.indices.iter().map(|i| base + *i));
+}
+
 fn init_tracing() {
     // Avoid panic if a subscriber was already installed (e.g. tests).
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -488,5 +555,22 @@ mod tests {
         let reset = InputState::default();
         assert!(input.forward && input.sprint);
         assert!(!reset.forward && !reset.sprint);
+    }
+
+    #[test]
+    fn append_mesh_offsets_vertices_and_indices() {
+        let mesh = Mesh::new(
+            vec![
+                Vertex::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+                Vertex::new([1.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+                Vertex::new([0.0, 1.0, 0.0], [1.0, 1.0, 1.0]),
+            ],
+            vec![0, 1, 2],
+        );
+        let mut verts = Vec::new();
+        let mut idx = Vec::new();
+        append_mesh(&mut verts, &mut idx, &mesh, [16.0, 0.0, -32.0]);
+        assert_eq!(verts[0].position, [16.0, 0.0, -32.0]);
+        assert_eq!(idx, vec![0, 1, 2]);
     }
 }
