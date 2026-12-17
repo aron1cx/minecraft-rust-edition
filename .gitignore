@@ -10,3 +10,11 @@ Thumbs.db
 .env.*
 !.env.example
 *.log
+.aider*
+
+# Local Claude settings
+.claude/settings.local.json
+.claude/memory.local.md
+
+
+.slim/deepwork/
